@@ -155,7 +155,7 @@
     '.mxu-field{display:block;padding:12px 20px 14px;position:relative}',
     '.mxu-field+.mxu-field:before{content:"";position:absolute;left:20px;right:0;top:0;height:1px;background:var(--border-color,rgba(128,128,128,.22))}',
     '.mxu-field span{display:block;font-size:13px;color:var(--secondary-text-color,#8e8e93);margin-bottom:5px}',
-    '.mxu-field input,.mxu-field select{width:100%;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:17px;padding:2px 0}',
+    '.mxu-field input,.mxu-field select,.mxu-field textarea{resize:none;width:100%;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:17px;padding:2px 0}',
     '.mxu-field select option{color:#000}',
     '.mxu-radio{width:24px;height:24px;border-radius:50%;border:2px solid rgba(128,128,128,.6);flex:none;display:grid;place-items:center}',
     '.mxu-row.sel .mxu-radio{border-color:var(--primary-color,#8774e1);background:var(--primary-color,#8774e1);color:#fff}',
@@ -168,6 +168,20 @@
     '@keyframes mxu-r{to{transform:rotate(360deg)}}',
     '.mxu-toast{position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);opacity:0;background:rgba(40,40,44,.96);color:#fff;border-radius:14px;padding:12px 18px;font-size:15px;z-index:2147483100;transition:.2s;max-width:86vw;text-align:center}',
     '.mxu-toast.on{opacity:1;transform:translate(-50%,0)}',
+    '.mxu-retry:not(.on){pointer-events:none}',
+    '.mxu-pc{position:fixed;inset:0;z-index:2147483600;background:var(--background-color,#0b0b0d);color:var(--primary-text-color,#fff);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}',
+    '.mxu-pc-t{font-size:22px;font-weight:700}',
+    '.mxu-pc-sub{min-height:20px;color:var(--secondary-text-color,#8e8e93);text-align:center}',
+    '.mxu-pc-dots{display:flex;gap:16px;margin:8px 0 18px}',
+    '.mxu-pc-dots span{width:14px;height:14px;border-radius:50%;border:2px solid currentColor}',
+    '.mxu-pc-dots span.on{background:currentColor}',
+    '.mxu-pc-keys{display:grid;grid-template-columns:repeat(3,76px);gap:14px}',
+    '.mxu-pc-keys button{height:76px;border:0;border-radius:50%;background:var(--surface-color,#17171a);color:inherit;font-size:28px;cursor:pointer}',
+    '.mxu-pc-keys button:active{background:rgba(128,128,128,.35)}',
+    '.mxu-pc-x{border:0;background:none;color:inherit;font:inherit;margin-top:8px;cursor:pointer}',
+    '.mxu-pc.shake{animation:mxpc .35s}',
+    '@keyframes mxpc{0%,100%{transform:none}25%{transform:translateX(-12px)}75%{transform:translateX(12px)}}',
+    '.mxu-retry button{margin-left:8px;border:0;border-radius:10px;padding:6px 12px;font:inherit;font-weight:600;background:var(--primary-color,#4da3ff);color:#fff;cursor:pointer}',
     '.mxu-err{margin:30px 28px;text-align:center;color:var(--secondary-text-color,#8e8e93);font-size:15px}',
     '.mxu-gif{display:block;max-width:calc(100% - 32px);max-height:60vh;margin:10px auto;border-radius:20px}',
     '.mxu-tile.dim{opacity:.5}',
@@ -206,6 +220,7 @@
     bc = new BroadcastChannel('mx-ui');
     bc.onmessage = function (e) {
       var d = e.data;
+      if (d && d.t === 'sendFail') { retryBar(d); return; }
       if (d && d.t === 'toast') { toast(d.msg); return; }   /* воркер: понятная причина сбоя загрузки файла */
       if (d && d.t === 'webapp') { miniHost(d.url); return; }
       if (d && d.t === 'webapp-open') { openMiniNative(d.url, d.title, d.bot); return; }   /* кнопка бота / меню бота → нативное окно */   /* воркер выдал адрес мини-приложения (requestWebView) */
@@ -216,6 +231,13 @@
     };
     if (window.AndroidMiniAppWin && window.AndroidMiniAppWin.open) bc.postMessage({ t: 'cfg', native: true });   /* воркер: запуски мини-приложений отдавать нативному окну */
   } catch (e) { bc = null; }
+  var retryEl = null, retryT = 0;
+  function retryBar(d) {   /* сообщение не ушло: кнопка «Повторить» вместо дубля текста */
+    if (!retryEl) { retryEl = h('div', { class: 'mxu-toast mxu-retry' }); document.body.appendChild(retryEl); }
+    retryEl.innerHTML = '';
+    add(retryEl, ['Не отправлено' + (d.text ? ': «' + d.text + '»' : ''), h('button', { onclick: function () { retryEl.classList.remove('on'); rpc('retrySend', { oid: d.oid }).catch(function (e) { toast('Ошибка: ' + e.message); }); } }, 'Повторить')]);
+    retryEl.classList.add('on'); clearTimeout(retryT); retryT = setTimeout(function () { retryEl.classList.remove('on'); }, 15000);
+  }
   function rpc(m, a, ms) {
     return new Promise(function (res, rej) {
       if (!bc) return rej(new Error('BroadcastChannel недоступен'));
@@ -558,6 +580,10 @@
         }, function (e) { toast('Звонки: ' + e.message); });
       }, canCall ? '' : 'dim'));
       pg.body.appendChild(tiles);
+      if (a.group) rpc('admInfo', { id: a.id }).then(function (ai) {
+        if (!admManage(ai)) return;
+        tiles.after(card(row({ icon: 'gear', title: 'Управление ' + (ai.type === 'CHANNEL' ? 'каналом' : 'группой'), sub: ai.isOwner ? 'Вы владелец' : 'Вы администратор', chev: 1, onclick: function () { open('chatAdmin', { id: a.id }); } })));
+      }, function () { });
 
       if (!a.group && p.isContact === false && !p.bot && !p.self) {
         var addB = h('button', { class: 'mxu-wide', onclick: function () {
@@ -812,6 +838,270 @@
     if (b) pg.body.appendChild(hint('Сборка интерфейса /tg/: ' + b));
   };
 
+  /* ------------------------------------------------------------ управление каналом / группой
+     По Komet 0.5.22 (lib/frontend/screens/chats/chat_admin/*, lib/backend/modules/chat_admin.dart):
+     права — битовая маска (admin_rights.dart), запросы: 48 (карточка), 55 (настройки), 59 (участники), 77 (админы/заявки/удаление), 257/258 (реакции). */
+  var ADM_R = {
+    editInfo: [8, 'Изменение информации'], createPosts: [32 | 256, 'Публикация записей'], editPosts: [512, 'Редактирование записей'],
+    deletePosts: [1024, 'Удаление записей'], deleteMessages: [1, 'Удаление сообщений'], pinMessages: [16, 'Закрепление сообщений'],
+    manageFollowers: [2 | 128, 'Управление подписчиками'], manageMembers: [2, 'Управление участниками'], editLink: [128, 'Ссылка-приглашение'],
+    viewStats: [2048, 'Статистика'], manageAdmins: [4, 'Назначение администраторов']
+  };
+  var ADM_LAYOUT = {
+    CHANNEL: [['editInfo'], ['createPosts', 'editPosts', 'deletePosts', 'pinMessages'], ['manageFollowers'], ['viewStats'], ['manageAdmins']],
+    CHAT: [['editInfo'], ['deleteMessages', 'pinMessages'], ['manageMembers', 'editLink'], ['manageAdmins']]
+  };
+  function admHas(bits, k) { var m = ADM_R[k][0]; return (bits & m) === m; }
+  function admKind(i) { return i.type === 'CHANNEL' ? 'CHANNEL' : 'CHAT'; }
+  function admManage(i) { return !!i && (i.isOwner || (i.isAdmin && i.rights > 0)); }
+  function admCan(i, k) { return !!i && (i.isOwner || (i.isAdmin && admHas(i.rights, k))); }
+  function admDefaultBits(i) {
+    var keys = i.type === 'CHANNEL' ? [].concat.apply([], ADM_LAYOUT.CHANNEL) : ['editInfo', 'deleteMessages', 'pinMessages', 'manageMembers'];
+    return keys.reduce(function (b, k) { return b | ADM_R[k][0]; }, i.type === 'CHANNEL' ? 0 : (32 | 64));
+  }
+  function admErr(e) { toast('Ошибка: ' + (e && e.message || e)); }
+  function admName(i, id) { var n = i.names && i.names[id]; return n ? n.name : 'ID ' + id; }
+
+  S.chatAdmin = function (a) {
+    a = a || {};
+    var pg = page({ title: 'Управление' }), info = null;
+    function load() { pg.spin(); rpc('admInfo', { id: a.id }).then(function (i) { info = i; render(); }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(errBox(e)); }); }
+    function refresh() { return rpc('admInfo', { id: a.id }).then(function (i) { info = i; render(); }, admErr); }
+    function setOpt(name, v) {
+      var o = {}; o[name] = v;
+      rpc('admEdit', { id: a.id, options: o }).then(function (i) { info = i; toast('Сохранено'); }, function (e) { admErr(e); render(); });
+    }
+    function render() {
+      var i = info, ch = i.type === 'CHANNEL';
+      pg.body.innerHTML = ''; pg.setTitle(i.title || (ch ? 'Канал' : 'Группа'));
+      pg.body.appendChild(card(infoRow(ch ? 'Канал' : 'Группа', i.title || '—'), infoRow('Ваша роль', i.isOwner ? 'Владелец' : 'Администратор'),
+        infoRow(ch ? 'Подписчиков' : 'Участников', String(i.count))));
+      var main = [];
+      if (admCan(i, 'editInfo')) {
+        main.push(row({ icon: 'edit', title: 'Название и описание', sub: i.desc || 'Описание не задано', chev: 1, onclick: function () { admEditInfo(a, i, refresh); } }));
+        main.push(row({ icon: 'bell', title: 'Реакции', sub: 'Какие реакции можно ставить на сообщения', chev: 1, onclick: function () { admReactions(a, i); } }));
+        if (ch) main.push(row({ icon: 'chat', title: 'Комментарии', sub: 'Подписчики могут комментировать записи', toggle: { on: !!i.options.COMMENTS, onchange: function (v) { setOpt('COMMENTS', v); } } }));
+        main.push(row({ icon: 'userplus', title: 'Заявки на вступление', sub: 'Вступать только после одобрения', toggle: { on: !!i.options.JOIN_REQUEST, onchange: function (v) { setOpt('JOIN_REQUEST', v); } } }));
+        if (!ch && i.access !== 'PUBLIC') main.push(row({ icon: 'link', title: 'Участники видят ссылку', sub: 'Ссылка-приглашение видна всем участникам', toggle: { on: !!i.options.MEMBERS_CAN_SEE_PRIVATE_LINK, onchange: function (v) { setOpt('MEMBERS_CAN_SEE_PRIVATE_LINK', v); } } }));
+      }
+      if (main.length) { pg.body.appendChild(sec('Основное')); pg.body.appendChild(card.apply(null, main)); }
+      if (i.link) {
+        var lk = [infoRow('Ссылка', String(i.link).replace(/^https?:\/\//, ''), { copy: true })];
+        pg.body.appendChild(sec('Ссылка'));
+        pg.body.appendChild(card.apply(null, lk));
+        if (i.access !== 'PUBLIC' && (i.isOwner || admCan(i, 'editLink'))) {
+          pg.body.appendChild(h('div', { class: 'mxu-btns' }, btn('Сбросить ссылку', 'danger', function () {
+            if (!confirm('Старая ссылка перестанет работать. Создать новую?')) return;
+            rpc('admEdit', { id: a.id, revokePrivateLink: true }).then(function (n) { info = n; toast('Ссылка обновлена'); render(); }, admErr);
+          }, 'refresh')));
+        }
+      }
+      var ppl = [];
+      ppl.push(row({ icon: 'shield', title: 'Администраторы', value: String(Object.keys(i.admins || {}).length), chev: 1, onclick: function () { admPeople(a, i, 'admins', refresh); } }));
+      if (admCan(i, ch ? 'manageFollowers' : 'manageMembers')) ppl.push(row({ icon: 'user', title: ch ? 'Подписчики' : 'Участники', value: String(i.count), chev: 1, onclick: function () { admPeople(a, i, 'members', refresh); } }));
+      if (admCan(i, ch ? 'manageFollowers' : 'manageMembers') && (i.options.JOIN_REQUEST || i.pending)) ppl.push(row({ icon: 'userplus', title: 'Заявки на вступление', value: i.pending ? String(i.pending) : '', chev: 1, onclick: function () { admPeople(a, i, 'requests', refresh); } }));
+      pg.body.appendChild(sec('Люди')); pg.body.appendChild(card.apply(null, ppl));
+      if (i.isOwner) {
+        pg.body.appendChild(sec('Владение'));
+        pg.body.appendChild(card(row({ icon: 'idcard', title: 'Передать владение', sub: 'Вы станете обычным администратором', chev: 1, danger: true, onclick: function () { admPeople(a, i, 'owner', refresh); } })));
+      }
+    }
+    load();
+  };
+
+  function admEditInfo(a, i, done) {
+    var pg = page({ title: 'Название и описание' });
+    var t = h('input', { type: 'text', maxlength: '200' }), d = h('textarea', { rows: '4', maxlength: '2000' });
+    t.value = i.title || ''; d.value = i.desc || '';
+    pg.body.appendChild(card(field('Название', t), field('Описание', d)));
+    pg.body.appendChild(h('div', { class: 'mxu-btns' }, btn('Сохранить', '', function (e) {
+      var title = t.value.trim();
+      if (!title) return toast('Название не может быть пустым');
+      var b = e.currentTarget; b.setAttribute('disabled', '');
+      rpc('admEdit', { id: a.id, theme: title, description: d.value.trim() }).then(function () { toast('Сохранено'); done(); back(); }, function (er) { b.removeAttribute('disabled'); admErr(er); });
+    }, 'check')));
+    pg.body.appendChild(hint('Фото канала здесь пока не меняется — для этого нужна загрузка файла на сервер MAX.'));
+  }
+
+  function admRights(a, i, uid, done) {
+    var cur = i.admins && i.admins[uid], bits = cur ? cur.permissions : admDefaultBits(i), pg = page({ title: 'Права: ' + admName(i, uid) });
+    var groups = ADM_LAYOUT[admKind(i)];
+    groups.forEach(function (g) {
+      pg.body.appendChild(card.apply(null, g.map(function (k) {
+        return row({ title: ADM_R[k][1], toggle: { on: admHas(bits, k), onchange: function (v) { bits = v ? (bits | ADM_R[k][0]) : (bits & ~ADM_R[k][0]); } } });
+      })));
+    });
+    pg.body.appendChild(h('div', { class: 'mxu-btns' }, btn(cur ? 'Сохранить права' : 'Назначить администратором', '', function (e) {
+      var any = groups.some(function (g) { return g.some(function (k) { return (bits & ADM_R[k][0]) !== 0; }); });
+      if (!any) return toast('Включите хотя бы одно право');
+      var b = e.currentTarget; b.setAttribute('disabled', '');
+      rpc('admMember', { id: a.id, userId: uid, act: 'setAdmin', permissions: bits }).then(function () { toast('Готово'); done(); back(); }, function (er) { b.removeAttribute('disabled'); admErr(er); });
+    }, 'check')));
+  }
+
+  function admPeople(a, i, kind, done) {
+    var ch = i.type === 'CHANNEL', titles = { admins: 'Администраторы', members: ch ? 'Подписчики' : 'Участники', requests: 'Заявки на вступление', owner: 'Новый владелец' };
+    var pg = page({ title: titles[kind] }), list = h('div'), marker = 0, end = false, busy = false, seen = {}, moreBtn = null;
+    pg.body.appendChild(list);
+    function act(uid, what, ok, ask) {
+      if (ask && !confirm(ask)) return;
+      rpc('admMember', { id: a.id, userId: uid, act: what }).then(function () { toast(ok); reload(); done(); }, admErr);
+    }
+    function prow(m, sub, onclick) {
+      return h('div', { class: 'mxu-row' + (onclick ? ' click' : ''), onclick: onclick || null }, avatar(m.photo, m.name, 42),
+        h('div', { class: 'mxu-grow', style: 'margin-left:12px' }, h('div', { class: 't mxu-t' }, m.name), sub ? h('div', { class: 'mxu-s' }, sub) : null));
+    }
+    function menuFor(m) {
+      if (m.id === i.owner || m.id === i.self) return null;
+      var isAdm = !!(i.admins && i.admins[m.id]), items = [];
+      if (kind === 'requests') {
+        return function () { showMenu([{ icon: 'check', text: 'Принять', run: function () { act(m.id, 'approve', 'Заявка принята'); } }, { icon: 'minus', text: 'Отклонить', run: function () { act(m.id, 'decline', 'Заявка отклонена'); } }]); };
+      }
+      if (kind === 'owner') {
+        return function () {
+          if (!confirm('Передать владение пользователю «' + m.name + '»? Вы потеряете права владельца.')) return;
+          rpc('admEdit', { id: a.id, changeOwnerId: m.id }).then(function () { toast('Владение передано'); done(); back(); }, admErr);
+        };
+      }
+      if (admCan(i, 'manageAdmins')) {
+        items.push({ icon: 'shield', text: isAdm ? 'Изменить права' : 'Назначить администратором', run: function () { admRights(a, i, m.id, function () { done(); reload(); }); } });
+        if (isAdm) items.push({ icon: 'minus', text: 'Снять с администраторов', run: function () { act(m.id, 'removeAdmin', 'Права сняты', 'Снять «' + m.name + '» с администраторов?'); } });
+      }
+      if (kind === 'members' && admCan(i, ch ? 'manageFollowers' : 'manageMembers')) items.push({ icon: 'trash', text: ch ? 'Удалить из канала' : 'Удалить из группы', run: function () { act(m.id, 'kick', 'Удалён', 'Удалить «' + m.name + '»?'); } });
+      return items.length ? function () { showMenu(items); } : null;
+    }
+    function draw(ms) {
+      ms.forEach(function (m) {
+        if (seen[m.id]) return; seen[m.id] = 1;
+        var sub = m.id === i.owner ? 'Владелец' : (i.admins && i.admins[m.id] ? 'Администратор' + (i.admins[m.id].alias ? ' · ' + i.admins[m.id].alias : '') : '');
+        list.appendChild(prow(m, sub, menuFor(m)));
+      });
+    }
+    function reload() {
+      list.innerHTML = ''; seen = {}; marker = 0; end = false;
+      if (moreBtn) { moreBtn.remove(); moreBtn = null; }
+      if (kind === 'admins') {
+        var ids = Object.keys(i.admins || {}).map(Number);
+        if (i.owner != null && ids.indexOf(i.owner) < 0) ids.unshift(i.owner);
+        draw(ids.map(function (id) { var n = (i.names && i.names[id]) || {}; return { id: id, name: n.name || ('ID ' + id), photo: n.photo || '' }; }));
+        if (admCan(i, 'manageAdmins')) {
+          list.appendChild(h('div', { class: 'mxu-btns', style: 'margin-top:14px' }, btn('Назначить администратора', '', function () { admPeople(a, i, 'members', function () { done(); }); }, 'userplus')));
+        }
+        return;
+      }
+      more();
+    }
+    function more() {
+      if (busy || end) return; busy = true;
+      if (!list.firstChild) list.appendChild(h('div', { class: 'mxu-spin' }));
+      rpc('admMembers', { id: a.id, kind: kind === 'requests' ? 'requests' : 'members', marker: marker }, 20000).then(function (r) {
+        busy = false; var sp = list.querySelector('.mxu-spin'); if (sp) sp.remove();
+        var before = Object.keys(seen).length; draw(r.members || []);
+        if (kind === 'requests' || !r.members.length || r.marker === marker || Object.keys(seen).length === before) end = true;
+        marker = r.marker;
+        if (!Object.keys(seen).length) list.appendChild(hint(kind === 'requests' ? 'Заявок нет.' : 'Список пуст.'));
+        if (moreBtn) { moreBtn.remove(); moreBtn = null; }
+        if (!end) { moreBtn = h('div', { class: 'mxu-btns', style: 'margin-top:14px' }, btn('Показать ещё', 'ghost', more)); pg.body.appendChild(moreBtn); }
+      }, function (e) { busy = false; var sp = list.querySelector('.mxu-spin'); if (sp) sp.remove(); list.appendChild(errBox(e)); });
+    }
+    reload();
+  }
+
+  function admReactions(a, i) {
+    var pg = page({ title: 'Реакции' }), st = { on: true, count: 8, included: false, ids: [] };
+    function save() { rpc('admReactSet', { id: a.id, on: st.on, count: st.count, included: st.included, ids: st.ids }).then(function () { toast('Сохранено'); }, function (e) { admErr(e); }); }
+    function render() {
+      pg.body.innerHTML = '';
+      pg.body.appendChild(card(row({ icon: 'bell', title: 'Реакции в ' + (i.type === 'CHANNEL' ? 'канале' : 'группе'), sub: st.on ? 'Включены' : 'Выключены', toggle: { on: st.on, onchange: function (v) { st.on = v; save(); render(); } } })));
+      if (st.on) {
+        pg.body.appendChild(sec('Максимум разных реакций на сообщении'));
+        var bs = h('div', { class: 'mxu-btns' });
+        for (var n = 1; n <= 8; n++) (function (n) { bs.appendChild(btn(String(n), n === st.count ? '' : 'ghost', function () { st.count = n; save(); render(); })); })(n);
+        pg.body.appendChild(bs);
+        if (st.ids.length) pg.body.appendChild(hint((st.included ? 'Разрешены только: ' : 'Запрещены: ') + st.ids.join(' ') + '. Список можно менять в приложении Komet/MAX — здесь он сохраняется как есть.'));
+      }
+    }
+    pg.spin();
+    rpc('admReactGet', { id: a.id }).then(function (r) { if (r) { st.on = r.active; st.count = r.count; st.included = r.included; st.ids = r.ids; } render(); }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(errBox(e)); });
+  }
+
+  /* ------------------------------------------------------------ код-пароль (по Komet 0.5.22: lock/*)
+     Экран блокировки на 4 цифры: при запуске и при возврате во вкладку/приложение (с задержкой). Хэш SHA-256 + соль в localStorage. */
+  var PC_KEY = 'maxclient_passcode', pcEl = null, hiddenAt = 0;
+  function pcGet() { try { return JSON.parse(localStorage.getItem(PC_KEY) || 'null'); } catch (e) { return null; } }
+  function pcSave(c) { try { localStorage.setItem(PC_KEY, JSON.stringify(c)); } catch (e) { } }
+  function pcHash(code, salt) {
+    var data = new TextEncoder().encode(salt + ':' + code);
+    if (window.crypto && crypto.subtle) return crypto.subtle.digest('SHA-256', data).then(function (b) { return [].map.call(new Uint8Array(b), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); });
+    var hs = 5381, i; for (i = 0; i < data.length; i++) hs = ((hs * 33) ^ data[i]) >>> 0;
+    return Promise.resolve('f' + hs);
+  }
+  function pcAsk(o) {
+    var code = '', el = h('div', { class: 'mxu-pc' }), dots = h('div', { class: 'mxu-pc-dots' }), sub = h('div', { class: 'mxu-pc-sub' }, o.sub || ''), keys = h('div', { class: 'mxu-pc-keys' });
+    function paint() { dots.innerHTML = ''; for (var i = 0; i < 4; i++) dots.appendChild(h('span', { class: i < code.length ? 'on' : '' })); }
+    var api = {
+      close: function () { el.remove(); }, sub: function (t) { sub.textContent = t; }, reset: function () { code = ''; paint(); },
+      shake: function () { el.classList.add('shake'); setTimeout(function () { el.classList.remove('shake'); api.reset(); }, 350); }
+    };
+    function press(d) { if (code.length >= 4) return; code += d; paint(); if (code.length === 4) { var c = code; setTimeout(function () { o.onCode(c, api); }, 80); } }
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].forEach(function (k) {
+      keys.appendChild(k === '' ? h('span') : h('button', { onclick: function () { if (k === '⌫') { code = code.slice(0, -1); paint(); } else press(k); } }, k));
+    });
+    add(el, [icon('lock', 40), h('div', { class: 'mxu-pc-t' }, o.title), sub, dots, keys]);
+    if (o.cancel) el.appendChild(h('button', { class: 'mxu-pc-x', onclick: function () { api.close(); o.cancel(); } }, 'Отмена'));
+    paint(); document.body.appendChild(el);
+    return api;
+  }
+  function pcLock() {
+    var cfg = pcGet(); if (!cfg || pcEl) return;
+    pcEl = pcAsk({ title: 'Введите код-пароль', onCode: function (c, api) {
+      pcHash(c, cfg.salt).then(function (hh) { if (hh === cfg.hash) { api.close(); pcEl = null; } else { api.sub('Неверный код'); api.shake(); } });
+    } });
+  }
+  function pcVerify(then) {
+    var cfg = pcGet(); if (!cfg) return then();
+    pcAsk({ title: 'Введите текущий код', cancel: function () { }, onCode: function (c, api) {
+      pcHash(c, cfg.salt).then(function (hh) { if (hh === cfg.hash) { api.close(); then(); } else { api.sub('Неверный код'); api.shake(); } });
+    } });
+  }
+  function pcSet(done) {
+    var first = null;
+    pcAsk({ title: 'Новый код-пароль', sub: 'Введите 4 цифры', cancel: function () { }, onCode: function (c, api) {
+      if (first == null) { first = c; api.reset(); api.sub('Повторите код'); return; }
+      if (c !== first) { first = null; api.sub('Коды не совпали, начните заново'); api.shake(); return; }
+      var salt = Math.random().toString(36).slice(2), old = pcGet() || {};
+      pcHash(c, salt).then(function (hh) { pcSave({ salt: salt, hash: hh, delay: old.delay || 0 }); api.close(); done(); });
+    } });
+  }
+  S.passcode = function () {
+    var pg = page({ title: 'Код-пароль' });
+    function render() {
+      pg.body.innerHTML = ''; var cfg = pcGet();
+      if (!cfg) {
+        pg.body.appendChild(card(row({ icon: 'lock', title: 'Включить код-пароль', sub: '4 цифры при запуске и при возврате в приложение', chev: 1, onclick: function () { pcSet(function () { toast('Код-пароль включён'); render(); }); } })));
+      } else {
+        pg.body.appendChild(card(
+          row({ icon: 'lock', title: 'Изменить код', chev: 1, onclick: function () { pcVerify(function () { pcSet(function () { toast('Код изменён'); render(); }); }); } }),
+          row({ icon: 'trash', title: 'Отключить код-пароль', danger: true, chev: 1, onclick: function () { pcVerify(function () { try { localStorage.removeItem(PC_KEY); } catch (e) { } toast('Код-пароль отключён'); render(); }); } })));
+        pg.body.appendChild(sec('Блокировать'));
+        pg.body.appendChild(card.apply(null, [[0, 'Сразу при возврате'], [60, 'Через 1 минуту'], [300, 'Через 5 минут'], [3600, 'Через 1 час']].map(function (d) {
+          return row({ title: d[1], radio: 1, sel: (cfg.delay || 0) === d[0], onclick: function () { cfg.delay = d[0]; pcSave(cfg); render(); } });
+        })));
+      }
+      pg.body.appendChild(hint('Это защита экрана на этом устройстве: интерфейс закрывается, но данные браузера не шифруются.'));
+    }
+    render();
+  };
+  function pcInit() {
+    pcLock();
+    document.addEventListener('visibilitychange', function () {
+      var cfg = pcGet(); if (!cfg) return;
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt >= (cfg.delay || 0) * 1000) pcLock();
+    });
+  }
+  if (document.body) pcInit(); else document.addEventListener('DOMContentLoaded', pcInit);
+
   S.gif = function () {
     var pg = page({ title: 'Просмотр GIF' });
     var img = h('img', { class: 'mxu-gif', alt: '', src: '/loading.gif' });
@@ -848,6 +1138,9 @@
     pg.body.appendChild(sec('Общее'));
     pg.body.appendChild(card(
       row({ icon: 'gift', title: 'Пригласить друзей', chev: 1, onclick: function () { open('invite'); } }),
+      row({ icon: 'lock', title: 'Код-пароль', sub: pcGet() ? 'Включён' : 'Выключен', chev: 1, onclick: function () { open('passcode'); } }),
+      row({ icon: 'eyeoff', title: 'Анти-прочтение', sub: 'Читать локально; «прочитано» уходит только после ответа или реакции', toggle: { on: lsGet('maxclient_antiread', '0') === '1', onchange: function (v) { lsSet('maxclient_antiread', v ? '1' : '0'); ghSync(); toast(v ? 'Анти-прочтение включено' : 'Анти-прочтение выключено'); } } }),
+      row({ icon: 'check', title: 'Отправить отложенные «прочитано»', chev: 1, onclick: function () { jpost('/api/ghost/reveal').then(function (r) { toast(r.sent ? 'Отправлено: ' + r.sent : 'Отложенных отметок нет'); }, function (e) { toast('Ошибка: ' + e.message); }); } }),
       row({ icon: 'link', title: 'Вступить по ссылке', chev: 1, onclick: function () { closeAll(function () { legacyOpen('joinLink', 'Вступить по ссылке'); }); } }),
       row({ icon: 'image', title: 'Просмотр GIF', chev: 1, onclick: function () { open('gif'); } }),
       row({ icon: 'bug', title: 'Отладка', chev: 1, onclick: function () { open('debug'); } }),
@@ -1074,7 +1367,7 @@
   /* ------------------------------------------------------------ призрак и E2E из меню чата */
   var GH_KEY = 'maxclient_ghost_read';
   function ghMap() { try { return JSON.parse(localStorage.getItem(GH_KEY) || '{}') || {}; } catch (e) { return {}; } }
-  function ghSync() { var m = ghMap(); jpost('/api/ghost', { chatIds: Object.keys(m).filter(function (k) { return m[k]; }) }).catch(function () { }); }
+  function ghSync() { var m = ghMap(); jpost('/api/ghost', { all: lsGet('maxclient_antiread', '0') === '1', chatIds: Object.keys(m).filter(function (k) { return m[k]; }) }).catch(function () { }); }
   ghSync(); setInterval(ghSync, 30000);
   function chatIdOf(pid) { return rpc(pid < 0 ? 'chat' : 'contact', { id: Math.abs(pid) }).then(function (r) { return r && r.chatId; }); }
   function setLabel(it, t) { var tx = it.querySelector('.btn-menu-item-text'); if (tx) tx.textContent = t; else it.textContent = t; }

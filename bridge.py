@@ -4925,6 +4925,8 @@ _scan_lock = threading.Lock()
 # fetch_once active flag — relay skips forwarding while set
 _fetch_once_active = threading.Event()
 _GHOST_CHATS = set()
+_GHOST_ALL = [False]   # глобальное «анти-прочтение» (по Komet 0.5.24: Anti read)
+_GHOST_PENDING = {}    # chatId -> последний не отправленный opcode 50, уйдёт после действия пользователя
 _ghost_seq = [2000000000]
 
 
@@ -5579,7 +5581,32 @@ def api_ghost():
         ids = data.get("chatIds") or []
         _GHOST_CHATS.clear()
         _GHOST_CHATS.update(str(x) for x in ids)
-    return jsonify({"chatIds": sorted(_GHOST_CHATS)})
+        if "all" in data:
+            _GHOST_ALL[0] = bool(data.get("all"))
+            if not _GHOST_ALL[0]:
+                for k in [k for k in _GHOST_PENDING if k not in _GHOST_CHATS]:
+                    _GHOST_PENDING.pop(k, None)
+    return jsonify({"chatIds": sorted(_GHOST_CHATS), "all": _GHOST_ALL[0], "pending": len(_GHOST_PENDING)})
+
+
+@app.route("/api/ghost/reveal", methods=["POST"])
+def api_ghost_reveal():
+    """Отправить в MAX отложенные отметки «прочитано» (Komet: revealAllLocalReads)."""
+    client = _active_client_for_push.get("client")
+    if client is None:
+        return jsonify({"ok": False, "error": "нет активной сессии MAX"}), 503
+    sent = 0
+    for key in list(_GHOST_PENDING):
+        pl = _GHOST_PENDING.pop(key, None)
+        if pl is None:
+            continue
+        try:
+            client.send(50, pl)
+            sent += 1
+        except Exception as e:
+            logger.warning(f"[ghost] reveal chat {key}: {e}")
+            _GHOST_PENDING[key] = pl
+    return jsonify({"ok": True, "sent": sent, "pending": len(_GHOST_PENDING)})
 
 
 # ============================================================
@@ -6329,11 +6356,27 @@ def _relay_impl(ws):
                 ws.send(json.dumps({"opcode": 0, "payload": {"pong": True}}))
                 continue
 
-            if opcode == 50 and str(payload.get("chatId")) in _GHOST_CHATS:
+            if opcode == 50 and (_GHOST_ALL[0] or str(payload.get("chatId")) in _GHOST_CHATS):
+                if isinstance(payload.get("messageId"), int):
+                    _gk = str(payload.get("chatId"))
+                    _gp = _GHOST_PENDING.get(_gk)
+                    if _gp is None or int(payload.get("mark") or 0) >= int(_gp.get("mark") or 0):
+                        _GHOST_PENDING[_gk] = dict(payload)
                 _ghost_seq[0] += 1
                 ws.send(json.dumps({"_seqAck": True, "opcode": 50, "seq": _ghost_seq[0]}))
                 ws.send(json.dumps({"ver": 11, "cmd": 256, "seq": _ghost_seq[0], "opcode": 50, "payload": {}}))
                 continue
+
+            # Anti read (Komet 0.5.24): прочитанное хранится локально, отметка уходит в MAX
+            # только после действия пользователя — отправки сообщения (64) или реакции (178).
+            if opcode in (64, 178) and _GHOST_PENDING:
+                _gp = _GHOST_PENDING.pop(str(payload.get("chatId")), None)
+                if _gp is not None:
+                    try:
+                        client.send(50, _gp)
+                    except Exception as e:
+                        logger.warning(f"[ghost] reveal after action: {e}")
+                        _GHOST_PENDING[str(payload.get("chatId"))] = _gp
 
             # opcode 50 = chatMark (READ_MESSAGE и т.п.). Клиент теперь сам
             # подменяет temp_... id на ближайший подтверждённый перед

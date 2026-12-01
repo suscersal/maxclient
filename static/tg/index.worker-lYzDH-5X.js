@@ -285,7 +285,12 @@ function __mxSend(key,e,o){
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:e.message,o:o});
   var t0=Date.now();__mxCall(64,{chatId:cid,message:{text:e.message,cid:Date.now()},notify:true}).then(function(p){
     __mxLog("send ok",Date.now()-t0,"ms");var mm=p&&(p.message||p),id=mm&&mm.id;if(id!=null){__mx.seen[key][String(id)]=1;o.__mxid=String(id);__mx.tgIdOf[String(id)]=o.id;__mx.maxIdOf[o.id]=String(id);var l=__mx.sentOut[key],i=l?l.findIndex(function(s){return s.o===o}):-1;if(i>=0)l.splice(i,1);try{Vd({_:"updateEditMessage",message:o,pts:++xd,pts_count:1})}catch(x){}}
-  }).catch(function(err){__mxLog("send failed",Date.now()-t0,"ms",err)})}
+  }).catch(function(err){__mxLog("send failed",Date.now()-t0,"ms",err);__mxSendFailed(key,e,o)})}
+/* ==== повторная отправка (Komet 0.5.24: отдельная кнопка, без дубля текста) ==== */
+function __mxSendFailed(key,e,o){try{var l=__mx.sentOut[key],i=l?l.findIndex(function(s){return s.o===o}):-1;if(i>=0)l.splice(i,1);
+  var f=__mx.failed||(__mx.failed={});(f[key]||(f[key]=[])).push({e:e,o:o});
+  __mxBc.postMessage({t:"sendFail",oid:o.id,text:String((e&&e.message)||"").slice(0,60)})}catch(x){}}
+function __mxRetrySend(oid){var f=__mx.failed||{};for(var k in f){var i=f[k].findIndex(function(x){return x.o.id===oid});if(i>=0){var it=f[k].splice(i,1)[0];__mxSend(k,it.e,it.o);return{ok:!0}}}throw new Error("сообщение уже отправлено или не найдено")}
 function __mxRead(key,maxTgId){
   var cid=__mx.keyChat[key],mid=__mx.maxIdOf[maxTgId];if(cid==null||mid==null)return;
   __mxCall(50,{type:"READ_MESSAGE",chatId:cid,messageId:mid,mark:Date.now()}).catch(function(){})}
@@ -1031,7 +1036,7 @@ function __mxNoteRights(key,chat){try{
   if((__mx.rLog=(__mx.rLog||0)+1)<=3)__mxLog("channel rights",key,"canPost",__mx.canPost[key])
 }catch(e){}}
 function __mxNoPost(){var f={};["send_messages","send_media","send_stickers","send_gifs","send_games","send_inline","send_polls","send_photos","send_videos","send_roundvideos","send_audios","send_voices","send_docs","send_plain","embed_links"].forEach(function(k){f[k]=!0});return f}
-try{__mxLog("worker build 2026-11-17-r24")}catch(e){}
+try{__mxLog("worker build 2026-12-01-r25")}catch(e){}
 
 /* ==== значки списка чатов: «без звука» (dontDisturbUntil) и галочка OFFICIAL — всё из данных MAX ==== */
 __mx.muted={};
@@ -1466,8 +1471,41 @@ function __mxMetaFrom(p,fresh){try{var m=__mx.chatMeta||(__mx.chatMeta={});((p&&
 function __mxUiProf(c,id){
   c=c||{};var nm=c.names||[],on=nm.filter(function(n){return n&&n.type==="ONEME"})[0]||nm[0]||{};
   return{id:Number(id),name:__mxName(c)||"",first:on.firstName||"",last:on.lastName||"",phone:c.phone?String(c.phone):"",photo:c.baseRawUrl||c.baseUrl||"",photoSmall:c.baseUrl||"",desc:c.description||"",link:c.link||"",options:Array.isArray(c.options)?c.options:[],accountStatus:c.accountStatus||0,registrationTime:c.registrationTime||0,updateTime:c.updateTime||0,country:c.country||"",gender:c.gender}}
+async function __mxAdmNames(ids){var need=ids.filter(function(i){return !__mx.contacts[i]});
+  if(need.length){try{var r=await __mxCall(32,{contactIds:need.map(Number)});((r&&r.contacts)||[]).forEach(function(x){__mx.contacts[x.id]=x})}catch(e){}}
+  var o={};ids.forEach(function(i){var c=__mx.contacts[i];o[i]={name:(c&&__mxName(c))||("ID "+i),photo:c?(c.baseUrl||""):""}});return o}
+async function __mxAdmInfo(cid){
+  var r=await __mxCall(48,{chatIds:[cid]}),c=r&&r.chats&&r.chats[0];if(!c)throw new Error("нет данных о чате");
+  var ad=c.adminParticipants||{},ids=Object.keys(ad).map(Number);if(c.owner!=null&&ids.indexOf(c.owner)<0)ids.push(c.owner);
+  var nm=await __mxAdmNames(ids),self=__mx.self,own=c.owner===self,adm={};
+  Object.keys(ad).forEach(function(k){adm[k]={permissions:ad[k].permissions||0,alias:ad[k].alias||""}});
+  var perm=own?4095:((ad[self]&&ad[self].permissions)||0);
+  return{type:c.type||"",title:c.title||"",desc:c.description||"",access:c.access||"",link:c.link||"",options:c.options||{},count:c.participantsCount||0,pending:c.pendingJoinRequestsCount||0,photo:c.baseIconUrl||"",owner:c.owner==null?null:c.owner,self:self,isOwner:own,isAdmin:own||!!ad[self],rights:perm,admins:adm,names:nm}}
+/* ==== ext7: администрирование каналов и групп (по Komet 0.5.22: chat_admin) ==== */
+async function __mxAdm(m,a,cid){
+  if(m==="admInfo")return __mxAdmInfo(cid);
+  if(m==="admEdit"){var p={chatId:cid};["theme","description","options","changeOwnerId","revokePrivateLink"].forEach(function(k){if(a[k]!==undefined)p[k]=a[k]});await __mxCall(55,p);return __mxAdmInfo(cid)}
+  if(m==="admMembers"){var t=a.kind==="requests"?"JOIN_REQUEST":"MEMBER",pl={type:t,chatId:cid,count:t==="MEMBER"?50:100};if(t==="MEMBER")pl.marker=a.marker||0;
+    var r=await __mxCall(59,pl),out=[];
+    ((r&&r.members)||[]).forEach(function(x){var c=x&&x.contact;if(!c||typeof c.id!=="number")return;if(!__mx.contacts[c.id])__mx.contacts[c.id]=c;out.push({id:c.id,name:__mxName(c)||("ID "+c.id),photo:c.baseUrl||"",seen:(x.presence&&x.presence.seen)||0})});
+    return{members:out,marker:(r&&typeof r.marker==="number")?r.marker:(a.marker||0)}}
+  if(m==="admMember"){var q={chatId:cid,userIds:[Number(a.userId)]};
+    if(a.act==="setAdmin"){q.type="ADMIN";q.operation="add";q.permissions=Number(a.permissions)||0}
+    else if(a.act==="removeAdmin"){q.type="ADMIN";q.operation="remove"}
+    else if(a.act==="kick"){q.operation="remove";q.cleanMsgPeriod=0}
+    else if(a.act==="approve"){q.type="JOIN_REQUEST";q.operation="add";q.showHistory=true}
+    else if(a.act==="decline"){q.type="JOIN_REQUEST";q.operation="remove"}
+    else throw new Error("неизвестное действие");
+    await __mxCall(77,q);return{ok:!0}}
+  if(m==="admReactGet"){var rr=await __mxCall(258,{chatIds:[cid]}),l=(rr&&rr.chatReactionsSettings)||[],e=l.filter(function(x){return x&&x.chatId===cid})[0];
+    return e?{active:e.isActive!==false,count:Math.min(8,Math.max(1,(e.count|0)||8)),included:e.included===!0,ids:(e.reactionIds||[]).map(String)}:null}
+  if(m==="admReactSet"){var pq=a.on?{chatId:cid,value:!0,count:Math.min(8,Math.max(1,Number(a.count)||8)),reactionIds:(a.ids||[]).map(String),included:a.included===!0}:{chatId:cid,value:!1};await __mxCall(257,pq);return{ok:!0}}
+  throw new Error("неизвестный запрос "+m)}
 async function __mxUiRpc(m,a){
   await __mxSync();
+  if(m==="retrySend")return __mxRetrySend(a.oid);
+  if(m.slice(0,3)==="adm"){var ack=__mx.keyChat["c"+Math.abs(Number(a.id))];if(ack==null)throw new Error("чат не найден");
+    try{return await __mxAdm(m,a,ack)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}
   if(m==="entryApps"){var r0=Object.assign({},__mx.entryApps||{});r0.banners=__mx.entryBanners||null;r0.self=__mx.self;return r0}
   if(m==="inviteInfo"){
     try{var ri=await __mxCall(89,{link:String(a.link||"")}),ci=ri&&(ri.chat||(ri.chats&&ri.chats[0]));
