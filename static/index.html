@@ -17814,6 +17814,87 @@
         // АУТЕНТИФИКАЦИЯ
         // ========================================
 
+        // Вход звонком для иностранных номеров (Komet 0.5.22+: callOutParams -> authCheckCall -> authByTrack)
+        let callOutTimer = null, callOutTick = null;
+        function stopCallOut() {
+            clearTimeout(callOutTimer); clearInterval(callOutTick);
+            callOutTimer = callOutTick = null;
+        }
+
+        async function applyVerifyResult(data) {
+            if (data.needPassword) {
+                document.getElementById('passwordSection').classList.remove('hidden');
+                document.getElementById('passwordHint').textContent = '💡 Подсказка: ' + (data.hint || '');
+                document.getElementById('passwordEmail').textContent = '📧 ' + (data.email || '');
+                document.getElementById('authStatus').textContent = '🔒 Требуется ввод пароля';
+                log('🔒 Требуется ввод пароля', 'info');
+                return;
+            }
+            if (data.needRegistration) {
+                document.getElementById('registrationSection').classList.remove('hidden');
+                document.getElementById('authStatus').textContent = '🆕 Этого номера ещё нет в MAX — введите имя';
+                log('🆕 Аккаунт не найден, нужна регистрация', 'info');
+                return;
+            }
+            if (data.success) {
+                log('✅ Авторизация успешна!', 'success');
+                setStatus('Авторизован', 'success');
+                showAuthenticatedUI();
+                if (isConnected) {
+                    send(19, { chatsSync: 0, contactsSync: 0, interactive: true });
+                }
+                return;
+            }
+            log('❌ Ошибка: ' + (data.error || 'Не удалось войти'), 'error');
+            document.getElementById('authStatus').textContent = '❌ ' + (data.error || 'Не удалось войти');
+        }
+
+        function startCallOut(co) {
+            stopCallOut();
+            const status = document.getElementById('authStatus');
+            const t0 = Date.now();
+            let number = null;
+            const expired = () => { stopCallOut(); status.textContent = '⌛ Время вышло. Запросите вход заново.'; };
+            const render = () => {
+                const left = Math.max(0, Math.round((co.ttl - (Date.now() - t0)) / 1000));
+                status.textContent = number
+                    ? '📞 Позвоните со своего телефона на номер ' + number + ' и дождитесь подтверждения. Осталось ' + left + ' с'
+                    : '⏳ Получаю номер для звонка… Осталось ' + left + ' с';
+            };
+            render();
+            callOutTick = setInterval(() => {
+                if (Date.now() - t0 >= co.ttl) { expired(); return; }
+                render();
+            }, 1000);
+            const poll = async () => {
+                if (Date.now() - t0 >= co.ttl) return;
+                try {
+                    const res = await fetch('/api/call-out/check', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ trackId: co.trackId })
+                    });
+                    const d = await res.json();
+                    if (d.error) { stopCallOut(); status.textContent = '❌ ' + d.error; return; }
+                    if (d.status === 1 && d.callNumber && d.callNumber !== number) { number = d.callNumber; render(); }
+                    if (d.status === 2) {
+                        stopCallOut();
+                        status.textContent = '⏳ Звонок получен, выполняю вход…';
+                        const lr = await fetch('/api/call-out/login', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ trackId: co.trackId })
+                        });
+                        await applyVerifyResult(await lr.json());
+                        return;
+                    }
+                    if (d.status === 3) { expired(); return; }
+                } catch (e) { /* сеть моргнула — повторим */ }
+                callOutTimer = setTimeout(poll, co.pollingInterval);
+            };
+            poll();
+        }
+
         document.getElementById('requestOtp').onclick = async () => {
             const phone = document.getElementById('phone').value.trim().replace(/[\s\-\(\)]/g, '');
             if (!phone || phone === '+7') {
@@ -17829,6 +17910,11 @@
                     body: JSON.stringify({ phone })
                 });
                 const data = await res.json();
+                if (data.success && data.callOut) {
+                    log('📞 Для этого номера вход по звонку', 'info');
+                    startCallOut(data.callOut);
+                    return;
+                }
                 if (data.success) {
                     log('✅ Код отправлен', 'success');
                     document.getElementById('authStatus').textContent = '✅ Код отправлен. Введите код из SMS.';

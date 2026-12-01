@@ -1036,7 +1036,7 @@ function __mxNoteRights(key,chat){try{
   if((__mx.rLog=(__mx.rLog||0)+1)<=3)__mxLog("channel rights",key,"canPost",__mx.canPost[key])
 }catch(e){}}
 function __mxNoPost(){var f={};["send_messages","send_media","send_stickers","send_gifs","send_games","send_inline","send_polls","send_photos","send_videos","send_roundvideos","send_audios","send_voices","send_docs","send_plain","embed_links"].forEach(function(k){f[k]=!0});return f}
-try{__mxLog("worker build 2026-12-01-r25")}catch(e){}
+try{__mxLog("worker build 2026-12-01-r26")}catch(e){}
 
 /* ==== значки списка чатов: «без звука» (dontDisturbUntil) и галочка OFFICIAL — всё из данных MAX ==== */
 __mx.muted={};
@@ -1484,7 +1484,7 @@ async function __mxAdmInfo(cid){
 /* ==== ext7: администрирование каналов и групп (по Komet 0.5.22: chat_admin) ==== */
 async function __mxAdm(m,a,cid){
   if(m==="admInfo")return __mxAdmInfo(cid);
-  if(m==="admEdit"){var p={chatId:cid};["theme","description","options","changeOwnerId","revokePrivateLink"].forEach(function(k){if(a[k]!==undefined)p[k]=a[k]});await __mxCall(55,p);return __mxAdmInfo(cid)}
+  if(m==="admEdit"){var p={chatId:cid};["theme","description","options","changeOwnerId","revokePrivateLink","photoToken"].forEach(function(k){if(a[k]!==undefined)p[k]=a[k]});await __mxCall(55,p);return __mxAdmInfo(cid)}
   if(m==="admMembers"){var t=a.kind==="requests"?"JOIN_REQUEST":"MEMBER",pl={type:t,chatId:cid,count:t==="MEMBER"?50:100};if(t==="MEMBER")pl.marker=a.marker||0;
     var r=await __mxCall(59,pl),out=[];
     ((r&&r.members)||[]).forEach(function(x){var c=x&&x.contact;if(!c||typeof c.id!=="number")return;if(!__mx.contacts[c.id])__mx.contacts[c.id]=c;out.push({id:c.id,name:__mxName(c)||("ID "+c.id),photo:c.baseUrl||"",seen:(x.presence&&x.presence.seen)||0})});
@@ -1501,9 +1501,35 @@ async function __mxAdm(m,a,cid){
     return e?{active:e.isActive!==false,count:Math.min(8,Math.max(1,(e.count|0)||8)),included:e.included===!0,ids:(e.reactionIds||[]).map(String)}:null}
   if(m==="admReactSet"){var pq=a.on?{chatId:cid,value:!0,count:Math.min(8,Math.max(1,Number(a.count)||8)),reactionIds:(a.ids||[]).map(String),included:a.included===!0}:{chatId:cid,value:!1};await __mxCall(257,pq);return{ok:!0}}
   throw new Error("неизвестный запрос "+m)}
+/* ==== ext8: облако (по Komet 0.5.22–0.5.24: cloud_storage.dart) ====
+   Скрытая группа с названием CLST<число>, число считается из id чата; файлы — вложения её сообщений. */
+function __mxCloudNum(id){var s=String(Math.abs(Number(id))),n=s.length;if(n<4){var v=parseInt(s,10);return v+v}return parseInt(s.slice(0,4),10)+parseInt(s.slice(n-4),10)}
+function __mxCloudFind(){var mt=__mx.chatMeta||{};for(var k in mt){var t=mt[k];if(t&&t.type==="CHAT"&&t.title&&t.title.indexOf("CLST")===0&&parseInt(t.title.slice(4),10)===__mxCloudNum(k))return Number(k)}return null}
+async function __mxCloud(m,a){
+  var cid=__mxCloudFind();
+  if(m==="cloudInfo")return{chatId:cid};
+  if(m==="cloudSetup"){
+    if(cid!=null)return{chatId:cid};
+    var r=await __mxCall(64,{message:{cid:Date.now(),attaches:[{_type:"CONTROL",event:"new",chatType:"CHAT",title:"Облачное хранилище",userIds:[]}]},notify:true}),c=r&&r.chat;
+    if(!c||typeof c.id!=="number")throw new Error("не удалось создать хранилище");
+    var ttl="CLST"+__mxCloudNum(c.id);
+    await __mxCall(55,{chatId:c.id,theme:ttl});
+    try{await __mxCall(55,{chatId:c.id,options:{ONLY_OWNER_CAN_CHANGE_ICON_TITLE:true,ONLY_ADMIN_CAN_ADD_MEMBER:true,ALL_CAN_PIN_MESSAGE:false,ONLY_ADMIN_CAN_CALL:true}})}catch(e){}
+    c.title=ttl;try{__mxMetaFrom({chats:[c]})}catch(e){}
+    return{chatId:c.id}}
+  if(cid==null)throw new Error("хранилище не создано");
+  if(m==="cloudList"){var before=Number(a.before)||0,r2=await __mxCall(49,{chatId:cid,from:before||(Date.now()+864e5),forward:0,backward:100,getMessages:true}),ms=(r2&&r2.messages)||[],files=[],oldest=0;
+    ms.forEach(function(x){if(x.time&&(!oldest||x.time<oldest))oldest=x.time;if(before&&x.time>=before)return;
+      (x.attaches||[]).forEach(function(at){if(at&&at._type==="FILE"&&at.name)files.push({name:at.name,size:at.size||0,fileId:at.fileId,messageId:String(x.id),time:x.time||0})})});
+    files.sort(function(p,q){return q.time-p.time});return{files:files,oldest:oldest,count:ms.length}}
+  if(m==="cloudUrl"){var u=await __mxCall(88,{fileId:a.fileId,chatId:cid,messageId:String(a.messageId)});if(!u||!u.url)throw new Error("ссылка недоступна");return{url:u.url}}
+  if(m==="cloudSend"){await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"FILE",token:a.token}]},notify:true});return{ok:!0}}
+  if(m==="cloudDelete"){await __mxCall(66,{messageIds:[String(a.messageId)],chatId:cid,forMe:false,itemType:"REGULAR"});return{ok:!0}}
+  throw new Error("неизвестный запрос "+m)}
 async function __mxUiRpc(m,a){
   await __mxSync();
   if(m==="retrySend")return __mxRetrySend(a.oid);
+  if(m.slice(0,5)==="cloud"){try{return await __mxCloud(m,a)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}
   if(m.slice(0,3)==="adm"){var ack=__mx.keyChat["c"+Math.abs(Number(a.id))];if(ack==null)throw new Error("чат не найден");
     try{return await __mxAdm(m,a,ack)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}
   if(m==="entryApps"){var r0=Object.assign({},__mx.entryApps||{});r0.banners=__mx.entryBanners||null;r0.self=__mx.self;return r0}

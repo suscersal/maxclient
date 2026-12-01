@@ -3630,7 +3630,71 @@ def start_auth():
         save_session(sess)
         logger.info(f"[auth] OTP token saved: {otp_token[:20]}...")
 
+    # Иностранные номера: вместо SMS сервер присылает callOutParams — пользователь
+    # сам звонит на выданный номер (Komet: CallOutParams / call_out_controller.dart)
+    callout = None
+    _co = (packet.get("payload") or {}).get("callOutParams")
+    if isinstance(_co, dict) and isinstance(_co.get("trackId"), str) and _co.get("trackId"):
+        try:
+            _ttl = int(_co.get("ttl") or 0)
+            _poll = int(_co.get("pollingInterval") or 0)
+        except (TypeError, ValueError):
+            _ttl = _poll = 0
+        if _ttl > 0 and _poll > 0:
+            callout = {"trackId": _co["trackId"], "ttl": _ttl, "pollingInterval": _poll}
+            sess = load_session()
+            sess["callOutTrackId"] = _co["trackId"]
+            save_session(sess)
+            logger.info(f"[auth] call-out вместо SMS: опрос раз в {_poll} мс, ttl {_ttl} мс")
+        else:
+            logger.warning(f"[auth] callOutParams без trackId/ttl/pollingInterval: {_co!r}")
+    if callout:
+        return jsonify({"success": True, "message": "Нужен звонок", "callOut": callout})
     return jsonify({"success": True, "message": "Код отправлен"})
+
+
+@app.route("/api/call-out/check", methods=["POST"])
+def call_out_check():
+    """Опрос статуса звонка (opcode 294, AUTH_CHECK_CALL). status: 0 номер не выдан,
+    1 номер выдан (callNumber), 2 проверка пройдена, 3 время вышло."""
+    data = request.get_json(force=True, silent=True) or {}
+    track_id = data.get("trackId") or load_session().get("callOutTrackId")
+    if not track_id:
+        return jsonify({"error": "Нет trackId — сначала запросите вход"}), 400
+    try:
+        packet = fetch_once(294, {"trackId": track_id}, wait_opcode=294,
+                            timeout=15, use_token=False)
+    except Exception as e:
+        logger.warning(f"[auth] call-out check failed: {e}")
+        return jsonify({"error": str(e)}), 500
+    if not packet or packet.get("cmd") != 256:
+        pl = (packet or {}).get("payload") or {}
+        return jsonify({"error": pl.get("localizedMessage", "Не удалось проверить звонок")}), 502
+    pl = packet.get("payload") or {}
+    num = pl.get("callNumber")
+    return jsonify({"status": pl.get("status"),
+                    "callNumber": num if isinstance(num, str) and num else None})
+
+
+@app.route("/api/call-out/login", methods=["POST"])
+def call_out_login():
+    """Вход после успешного звонка (opcode 291, AUTH_BY_TRACK). Ответ разбирается так же,
+    как ответ на код из SMS: LOGIN / REGISTER / пароль."""
+    data = request.get_json(force=True, silent=True) or {}
+    track_id = data.get("trackId") or load_session().get("callOutTrackId")
+    if not track_id:
+        return jsonify({"error": "Нет trackId — сначала запросите вход"}), 400
+    try:
+        packet = fetch_once(291, {"trackId": track_id}, wait_opcode=291,
+                            timeout=20, use_token=False)
+    except Exception as e:
+        logger.warning(f"[auth] call-out login failed: {e}")
+        return jsonify({"error": str(e)}), 500
+    resp = _verify_packet(packet)
+    sess = load_session()
+    sess.pop("callOutTrackId", None)
+    save_session(sess)
+    return resp
 
 
 @app.route("/api/verify-code", methods=["POST"])
@@ -3667,6 +3731,12 @@ def verify_code():
         logger.warning(f"[auth] Verify code failed: {e}")
         return jsonify({"error": str(e)}), 500
 
+    return _verify_packet(packet)
+
+
+def _verify_packet(packet):
+    """Разбор ответа на проверку кода / вход по звонку: токены LOGIN/REGISTER или пароль."""
+    sess = load_session()
     if not packet:
         return jsonify({"error": "Нет ответа от сервера"}), 502
 

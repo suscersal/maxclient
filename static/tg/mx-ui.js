@@ -879,6 +879,7 @@
       var main = [];
       if (admCan(i, 'editInfo')) {
         main.push(row({ icon: 'edit', title: 'Название и описание', sub: i.desc || 'Описание не задано', chev: 1, onclick: function () { admEditInfo(a, i, refresh); } }));
+        if (ch) main.push(row({ icon: 'globe', title: 'Тип канала', sub: i.access === 'PUBLIC' ? 'Публичный' : 'Приватный', chev: 1, onclick: function () { admType(a, i); } }));
         main.push(row({ icon: 'bell', title: 'Реакции', sub: 'Какие реакции можно ставить на сообщения', chev: 1, onclick: function () { admReactions(a, i); } }));
         if (ch) main.push(row({ icon: 'chat', title: 'Комментарии', sub: 'Подписчики могут комментировать записи', toggle: { on: !!i.options.COMMENTS, onchange: function (v) { setOpt('COMMENTS', v); } } }));
         main.push(row({ icon: 'userplus', title: 'Заявки на вступление', sub: 'Вступать только после одобрения', toggle: { on: !!i.options.JOIN_REQUEST, onchange: function (v) { setOpt('JOIN_REQUEST', v); } } }));
@@ -920,7 +921,16 @@
       var b = e.currentTarget; b.setAttribute('disabled', '');
       rpc('admEdit', { id: a.id, theme: title, description: d.value.trim() }).then(function () { toast('Сохранено'); done(); back(); }, function (er) { b.removeAttribute('disabled'); admErr(er); });
     }, 'check')));
-    pg.body.appendChild(hint('Фото канала здесь пока не меняется — для этого нужна загрузка файла на сервер MAX.'));
+    var pf = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: function () {
+      var f = pf.files[0]; pf.value = ''; if (!f) return;
+      toast('Загрузка фото…');
+      var fd = new FormData(); fd.append('file', f, f.name || 'avatar.jpg');
+      fetch('/api/upload-photo', { method: 'POST', body: fd }).then(function (r) { return r.json().then(function (j) { if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
+        .then(function (j) { return rpc('admEdit', { id: a.id, photoToken: j.photoToken }, 30000); })
+        .then(function () { toast('Фото обновлено'); done(); }, admErr);
+    } });
+    pg.body.appendChild(pf);
+    pg.body.appendChild(card(row({ icon: 'image', title: 'Сменить фото', chev: 1, onclick: function () { pf.click(); } })));
   }
 
   function admRights(a, i, uid, done) {
@@ -1005,6 +1015,19 @@
       }, function (e) { busy = false; var sp = list.querySelector('.mxu-spin'); if (sp) sp.remove(); list.appendChild(errBox(e)); });
     }
     reload();
+  }
+
+  /* Тип канала (Komet: channel_type_link_screen.dart). В Komet смена на публичный через API недоступна:
+     там показывают «Публичные каналы пока недоступны» и ссылку на бота для бизнес-каналов. Здесь так же. */
+  var ADM_BIZ_BOT = 'https://max.ru/business_channel_bot';
+  function admType(a, i) {
+    var pg = page({ title: 'Тип канала' }), pub = i.access === 'PUBLIC';
+    pg.body.appendChild(card(
+      row({ icon: 'lock', title: 'Приватный', sub: 'Канал доступен только по ссылке', radio: 1, sel: !pub }),
+      row({ icon: 'globe', title: 'Публичный', sub: 'Канал можно найти в поиске', radio: 1, sel: pub, onclick: pub ? null : function () { toast('Публичные каналы пока недоступны'); } }),
+      row({ icon: 'bot', title: 'Публичный для бизнеса', sub: 'Для юрлиц, ИП, самозанятых и госорганизаций', chev: 1, onclick: function () { window.open(ADM_BIZ_BOT, '_blank', 'noopener'); } })));
+    if (i.link) pg.body.appendChild(card(infoRow('Ссылка', String(i.link).replace(/^https?:\/\//, ''), { copy: true })));
+    pg.body.appendChild(hint('Сделать канал публичным через API MAX сейчас нельзя — это делается через бота для бизнес-каналов.'));
   }
 
   function admReactions(a, i) {
@@ -1102,6 +1125,61 @@
   }
   if (document.body) pcInit(); else document.addEventListener('DOMContentLoaded', pcInit);
 
+  /* ------------------------------------------------------------ облако (по Komet 0.5.22–0.5.24: cloud_storage_screen.dart) */
+  function fmtSize(n) { n = Number(n) || 0; if (n < 1024) return n + ' Б'; if (n < 1048576) return (n / 1024).toFixed(1) + ' КБ'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' МБ'; return (n / 1073741824).toFixed(2) + ' ГБ'; }
+  function fmtDate(ms) { try { return new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+  S.cloud = function () {
+    var pg = page({ title: 'Облачное хранилище' }), list = h('div'), oldest = 0, end = false, busy = false, moreBtn = null, seen = {};
+    function fail(e) { toast('Ошибка: ' + (e && e.message || e)); }
+    function setup() {
+      pg.body.innerHTML = '';
+      pg.body.appendChild(card(row({ icon: 'db', title: 'Облако ещё не создано', sub: 'Скрытая группа, куда вы отправляете файлы сами себе. Название CLST и число из id группы — по ним клиент находит хранилище.' })));
+      pg.body.appendChild(h('div', { class: 'mxu-btns' }, btn('Создать хранилище', '', function (e) {
+        var b = e.currentTarget; b.setAttribute('disabled', '');
+        rpc('cloudSetup', {}, 30000).then(function () { toast('Хранилище создано'); start(); }, function (er) { b.removeAttribute('disabled'); fail(er); });
+      }, 'plus')));
+    }
+    function upload(f) {
+      if (!f) return;
+      toast('Загрузка «' + f.name + '»…');
+      var fd = new FormData(); fd.append('file', f, f.name);
+      fetch('/api/upload-file', { method: 'POST', body: fd }).then(function (r) { return r.json().then(function (j) { if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
+        .then(function (j) { return rpc('cloudSend', { token: j.token }, 30000); })
+        .then(function () { toast('Файл загружен'); setTimeout(reload, 700); }, fail);
+    }
+    function frow(f) {
+      return row({ icon: 'idcard', title: f.name, sub: fmtSize(f.size) + ' · ' + fmtDate(f.time), chev: 1, onclick: function () {
+        showMenu([
+          { icon: 'share', text: 'Скачать', run: function () { rpc('cloudUrl', { fileId: f.fileId, messageId: f.messageId }, 20000).then(function (r) { var a = h('a', { href: r.url, target: '_blank', rel: 'noopener', download: f.name }); document.body.appendChild(a); a.click(); a.remove(); }, fail); } },
+          { icon: 'trash', text: 'Удалить', run: function () { if (!confirm('Удалить «' + f.name + '» из облака?')) return; rpc('cloudDelete', { messageId: f.messageId }).then(function () { toast('Удалено'); reload(); }, fail); } }
+        ]);
+      } });
+    }
+    function more() {
+      if (busy || end) return; busy = true;
+      rpc('cloudList', { before: oldest }, 20000).then(function (r) {
+        busy = false; var sp = list.querySelector('.mxu-spin'); if (sp) sp.remove();
+        var add0 = 0;
+        r.files.forEach(function (f) { var k = f.messageId + ':' + f.fileId; if (seen[k]) return; seen[k] = 1; add0++; list.appendChild(card(frow(f))); });
+        if (!r.count || (oldest && r.oldest >= oldest) || !r.oldest) end = true;
+        oldest = r.oldest || oldest;
+        if (!Object.keys(seen).length && end) list.appendChild(hint('Файлов пока нет. Нажмите «Загрузить файл».'));
+        if (moreBtn) { moreBtn.remove(); moreBtn = null; }
+        if (!end) { moreBtn = h('div', { class: 'mxu-btns', style: 'margin-top:14px' }, btn('Показать ещё', 'ghost', more)); pg.body.appendChild(moreBtn); }
+      }, function (e) { busy = false; var sp = list.querySelector('.mxu-spin'); if (sp) sp.remove(); list.appendChild(errBox(e)); });
+    }
+    function reload() { list.innerHTML = ''; list.appendChild(h('div', { class: 'mxu-spin' })); oldest = 0; end = false; seen = {}; if (moreBtn) { moreBtn.remove(); moreBtn = null; } more(); }
+    function start() {
+      pg.body.innerHTML = '';
+      var inp = h('input', { type: 'file', style: 'display:none', onchange: function () { upload(inp.files[0]); inp.value = ''; } });
+      pg.body.appendChild(inp);
+      pg.body.appendChild(h('div', { class: 'mxu-btns' }, btn('Загрузить файл', '', function () { inp.click(); }, 'plus')));
+      pg.body.appendChild(list); reload();
+    }
+    pg.spin();
+    rpc('cloudInfo', {}).then(function (r) { if (r.chatId == null) setup(); else start(); }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(errBox(e)); });
+  };
+
   S.gif = function () {
     var pg = page({ title: 'Просмотр GIF' });
     var img = h('img', { class: 'mxu-gif', alt: '', src: '/loading.gif' });
@@ -1138,6 +1216,7 @@
     pg.body.appendChild(sec('Общее'));
     pg.body.appendChild(card(
       row({ icon: 'gift', title: 'Пригласить друзей', chev: 1, onclick: function () { open('invite'); } }),
+      row({ icon: 'db', title: 'Облачное хранилище', sub: 'Файлы в скрытой группе', chev: 1, onclick: function () { open('cloud'); } }),
       row({ icon: 'lock', title: 'Код-пароль', sub: pcGet() ? 'Включён' : 'Выключен', chev: 1, onclick: function () { open('passcode'); } }),
       row({ icon: 'eyeoff', title: 'Анти-прочтение', sub: 'Читать локально; «прочитано» уходит только после ответа или реакции', toggle: { on: lsGet('maxclient_antiread', '0') === '1', onchange: function (v) { lsSet('maxclient_antiread', v ? '1' : '0'); ghSync(); toast(v ? 'Анти-прочтение включено' : 'Анти-прочтение выключено'); } } }),
       row({ icon: 'check', title: 'Отправить отложенные «прочитано»', chev: 1, onclick: function () { jpost('/api/ghost/reveal').then(function (r) { toast(r.sent ? 'Отправлено: ' + r.sent : 'Отложенных отметок нет'); }, function (e) { toast('Ошибка: ' + e.message); }); } }),
