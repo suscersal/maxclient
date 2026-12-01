@@ -1036,7 +1036,7 @@ function __mxNoteRights(key,chat){try{
   if((__mx.rLog=(__mx.rLog||0)+1)<=3)__mxLog("channel rights",key,"canPost",__mx.canPost[key])
 }catch(e){}}
 function __mxNoPost(){var f={};["send_messages","send_media","send_stickers","send_gifs","send_games","send_inline","send_polls","send_photos","send_videos","send_roundvideos","send_audios","send_voices","send_docs","send_plain","embed_links"].forEach(function(k){f[k]=!0});return f}
-try{__mxLog("worker build 2026-12-01-r26")}catch(e){}
+try{__mxLog("worker build 2026-12-01-r27")}catch(e){}
 
 /* ==== значки списка чатов: «без звука» (dontDisturbUntil) и галочка OFFICIAL — всё из данных MAX ==== */
 __mx.muted={};
@@ -1526,9 +1526,25 @@ async function __mxCloud(m,a){
   if(m==="cloudSend"){await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"FILE",token:a.token}]},notify:true});return{ok:!0}}
   if(m==="cloudDelete"){await __mxCall(66,{messageIds:[String(a.messageId)],chatId:cid,forMe:false,itemType:"REGULAR"});return{ok:!0}}
   throw new Error("неизвестный запрос "+m)}
+/* ==== ext9: папки чатов из профиля (по Komet 0.5.24: chat_folders_sheet.dart; опкоды 272 / 274) ==== */
+async function __mxFold(m,a){
+  var key=a.group?"c"+Math.abs(Number(a.id)):"u"+a.id,cid=__mx.keyChat[key];
+  if(cid==null)throw new Error("диалога ещё нет");
+  var p=await __mxCall(272,{folderSync:0}),fs=((p&&p.folders)||[]).filter(function(f){return !__mxIsAll(f)}),sc=String(cid);
+  function noEdit(f){return(f.options||[]).some(function(o){return o===3||o==="NO_FILTERS_EDIT"})}
+  function has(f){return(f.include||[]).some(function(x){return String(x)===sc})}
+  if(m==="foldGet")return{folders:fs.map(function(f){return{id:String(f.id),title:f.title||"",emoji:f.emoji||"",has:has(f),edit:!noEdit(f),count:(f.include||[]).length}})};
+  if(m==="foldToggle"){var f=fs.filter(function(x){return String(x.id)===String(a.folderId)})[0];
+    if(!f)throw new Error("папка не найдена");if(noEdit(f))throw new Error("состав этой папки менять нельзя");
+    var inc=(f.include||[]).filter(function(x){return String(x)!==sc});if(a.add)inc.push(sc);
+    await __mxCall(274,{id:f.id,title:f.title||"",include:inc,filters:f.filters||[],options:f.options||[],favorites:f.favorites||[]});
+    try{await __mxFolders()}catch(e){}
+    return{ok:!0,has:!!a.add}}
+  throw new Error("неизвестный запрос "+m)}
 async function __mxUiRpc(m,a){
   await __mxSync();
   if(m==="retrySend")return __mxRetrySend(a.oid);
+  if(m.slice(0,4)==="fold"){try{return await __mxFold(m,a)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}
   if(m.slice(0,5)==="cloud"){try{return await __mxCloud(m,a)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}
   if(m.slice(0,3)==="adm"){var ack=__mx.keyChat["c"+Math.abs(Number(a.id))];if(ack==null)throw new Error("чат не найден");
     try{return await __mxAdm(m,a,ack)}catch(er){throw new Error((er&&(er.localizedMessage||er.message||er.error))||String(er))}}

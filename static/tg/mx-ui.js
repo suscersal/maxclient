@@ -169,6 +169,7 @@
     '.mxu-toast{position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);opacity:0;background:rgba(40,40,44,.96);color:#fff;border-radius:14px;padding:12px 18px;font-size:15px;z-index:2147483100;transition:.2s;max-width:86vw;text-align:center}',
     '.mxu-toast.on{opacity:1;transform:translate(-50%,0)}',
     '.mxu-retry:not(.on){pointer-events:none}',
+    '.mxu-snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147482000}',
     '.mxu-pc{position:fixed;inset:0;z-index:2147483600;background:var(--background-color,#0b0b0d);color:var(--primary-text-color,#fff);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}',
     '.mxu-pc-t{font-size:22px;font-weight:700}',
     '.mxu-pc-sub{min-height:20px;color:var(--secondary-text-color,#8e8e93);text-align:center}',
@@ -580,6 +581,7 @@
         }, function (e) { toast('Звонки: ' + e.message); });
       }, canCall ? '' : 'dim'));
       pg.body.appendChild(tiles);
+      tiles.after(card(row({ icon: 'db', title: 'Папки', sub: 'Добавить чат в папку', chev: 1, onclick: function () { open('chatFolders', { id: a.id, group: !!a.group }); } })));
       if (a.group) rpc('admInfo', { id: a.id }).then(function (ai) {
         if (!admManage(ai)) return;
         tiles.after(card(row({ icon: 'gear', title: 'Управление ' + (ai.type === 'CHANNEL' ? 'каналом' : 'группой'), sub: ai.isOwner ? 'Вы владелец' : 'Вы администратор', chev: 1, onclick: function () { open('chatAdmin', { id: a.id }); } })));
@@ -1123,7 +1125,8 @@
       else if (hiddenAt && Date.now() - hiddenAt >= (cfg.delay || 0) * 1000) pcLock();
     });
   }
-  if (document.body) pcInit(); else document.addEventListener('DOMContentLoaded', pcInit);
+  function uiInit() { pcInit(); snowInit(); }
+  if (document.body) uiInit(); else document.addEventListener('DOMContentLoaded', uiInit);
 
   /* ------------------------------------------------------------ облако (по Komet 0.5.22–0.5.24: cloud_storage_screen.dart) */
   function fmtSize(n) { n = Number(n) || 0; if (n < 1024) return n + ' Б'; if (n < 1048576) return (n / 1024).toFixed(1) + ' КБ'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' МБ'; return (n / 1073741824).toFixed(2) + ' ГБ'; }
@@ -1180,6 +1183,57 @@
     rpc('cloudInfo', {}).then(function (r) { if (r.chatId == null) setup(); else start(); }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(errBox(e)); });
   };
 
+  /* ------------------------------------------------------------ папки чата (по Komet 0.5.24: chat_folders_sheet.dart) */
+  S.chatFolders = function (a) {
+    a = a || {};
+    var pg = page({ title: 'Папки' }), busy = {};
+    function render(fs) {
+      pg.body.innerHTML = '';
+      if (!fs.length) { pg.body.appendChild(hint('У вас пока нет папок. Создайте их в приложении MAX или Komet — они появятся здесь.')); return; }
+      pg.body.appendChild(sec('Добавить в папку'));
+      pg.body.appendChild(card.apply(null, fs.map(function (f) {
+        return row({ icon: 'db', title: (f.emoji ? f.emoji + ' ' : '') + f.title, sub: f.edit ? (f.count + ' чат.') : 'Состав менять нельзя', toggle: f.edit ? { on: f.has, onchange: function (v) {
+          if (busy[f.id]) return; busy[f.id] = 1;
+          rpc('foldToggle', { id: a.id, group: !!a.group, folderId: f.id, add: v }).then(function () { f.has = v; f.count += v ? 1 : -1; toast(v ? 'Добавлено в «' + f.title + '»' : 'Убрано из «' + f.title + '»'); }, function (e) { toast('Ошибка: ' + (e && e.message || e)); render(fs); }).then(function () { delete busy[f.id]; });
+        } } : null });
+      })));
+    }
+    pg.spin();
+    rpc('foldGet', { id: a.id, group: !!a.group }, 20000).then(function (r) { render(r.folders); }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(errBox(e)); });
+  };
+
+  /* ------------------------------------------------------------ сезонный снег (по Komet 0.5.24: seasonal_snow.dart)
+     Лёгкий снег с 1 декабря по 3 января; можно включить/выключить в «Ещё». */
+  var snow = { cv: null, raf: 0, onresize: null };
+  function snowSeason() { var d = new Date(); return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 3); }
+  function snowWanted() { var v = lsGet('maxclient_snow', ''); return v === '1' || (v !== '0' && snowSeason()); }
+  function snowStop() {
+    cancelAnimationFrame(snow.raf); snow.raf = 0;
+    if (snow.onresize) { removeEventListener('resize', snow.onresize); snow.onresize = null; }
+    if (snow.cv) { snow.cv.remove(); snow.cv = null; }
+  }
+  function snowStart() {
+    if (snow.cv || !document.body) return;
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches && lsGet('maxclient_snow', '') !== '1') return;
+    var cv = h('canvas', { class: 'mxu-snow' }), cx = cv.getContext('2d'), W = 0, H = 0, fl = [], n, i;
+    function size() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+    size(); snow.onresize = size; addEventListener('resize', size);
+    n = Math.max(24, Math.min(70, Math.round(innerWidth / 18)));
+    for (i = 0; i < n; i++) fl.push({ x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2.2, v: 0.4 + Math.random() * 0.9, p: Math.random() * 6.28 });
+    function tick() {
+      snow.raf = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      cx.clearRect(0, 0, W, H); cx.fillStyle = 'rgba(255,255,255,.85)';
+      fl.forEach(function (f) {
+        f.y += f.v; f.p += 0.01; f.x += Math.sin(f.p) * 0.35;
+        if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; }
+        cx.beginPath(); cx.arc(f.x, f.y, f.r, 0, 6.283); cx.fill();
+      });
+    }
+    document.body.appendChild(cv); snow.cv = cv; tick();
+  }
+  function snowInit() { if (snowWanted()) snowStart(); }
+
   S.gif = function () {
     var pg = page({ title: 'Просмотр GIF' });
     var img = h('img', { class: 'mxu-gif', alt: '', src: '/loading.gif' });
@@ -1217,6 +1271,7 @@
     pg.body.appendChild(card(
       row({ icon: 'gift', title: 'Пригласить друзей', chev: 1, onclick: function () { open('invite'); } }),
       row({ icon: 'db', title: 'Облачное хранилище', sub: 'Файлы в скрытой группе', chev: 1, onclick: function () { open('cloud'); } }),
+      row({ icon: 'gift', title: 'Снег', sub: 'Лёгкий снег с 1 декабря по 3 января', toggle: { on: snowWanted(), onchange: function (v) { lsSet('maxclient_snow', v ? '1' : '0'); if (v) snowStart(); else snowStop(); } } }),
       row({ icon: 'lock', title: 'Код-пароль', sub: pcGet() ? 'Включён' : 'Выключен', chev: 1, onclick: function () { open('passcode'); } }),
       row({ icon: 'eyeoff', title: 'Анти-прочтение', sub: 'Читать локально; «прочитано» уходит только после ответа или реакции', toggle: { on: lsGet('maxclient_antiread', '0') === '1', onchange: function (v) { lsSet('maxclient_antiread', v ? '1' : '0'); ghSync(); toast(v ? 'Анти-прочтение включено' : 'Анти-прочтение выключено'); } } }),
       row({ icon: 'check', title: 'Отправить отложенные «прочитано»', chev: 1, onclick: function () { jpost('/api/ghost/reveal').then(function (r) { toast(r.sent ? 'Отправлено: ' + r.sent : 'Отложенных отметок нет'); }, function (e) { toast('Ошибка: ' + e.message); }); } }),
