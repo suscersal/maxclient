@@ -1,0 +1,7 @@
+{
+  "name": "maxclient-tg-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node run.mjs" },
+  "devDependencies": { "acorn": "^8.14.0", "eslint-scope": "^8.2.0", "ws": "^8.18.0" }
+}
