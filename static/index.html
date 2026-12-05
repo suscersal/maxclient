@@ -11552,7 +11552,47 @@
             document.getElementById('callsList')?.classList.remove('hidden');
             setActiveNavTab('navCallsBtn');
             document.getElementById('callsList').innerHTML = '<div style="padding:16px;color:#888;font-size:13px;text-align:center;">Загрузка...</div>';
-            send(79, {});
+            requestCallHistory();
+        }
+
+        // MAX 26.19.2: CALL_HISTORY (163) вместо videoChatHistory (79).
+        // Запрос {callHistorySync}, ответ {callHistoryItems, callHistorySync, reset}.
+        // Формат взят из декомпиляции APK (Komet его пока не знает) — не подтверждён
+        // на живом сервере, поэтому при ошибке откатываемся на 79.
+        let _callHistoryUse163 = true;
+        let _callHistorySync = 0;
+        function requestCallHistory(reset) {
+            if (reset) { _callHistorySync = 0; _callHistory = []; }
+            if (_callHistoryUse163) send(163, { callHistorySync: _callHistorySync });
+            else send(79, {});
+        }
+
+        function handleCallHistory163(payload) {
+            const items = Array.isArray(payload?.callHistoryItems) ? payload.callHistoryItems : [];
+            if (payload?.reset) _callHistory = [];
+            if (payload?.callHistorySync) _callHistorySync = payload.callHistorySync;
+            const missingIds = new Set();
+            const byId = new Map(_callHistory.map(c => [c.hid, c]));
+            for (const it of items) {
+                if (!it) continue;
+                const outgoing = it.callerId === selfId;
+                const duration = it.durationMs || 0;
+                const hang = String(it.hangupType || '').toUpperCase();
+                let status;
+                if (outgoing) status = (hang === 'CANCELED' || duration === 0) ? 'canceled' : 'outgoing';
+                else status = (hang === 'CANCELED' || hang === 'REJECTED' || hang === 'MISSED' || duration === 0) ? 'missed' : 'incoming';
+                // у исходящего собеседник в записи не подтверждён — берём callerId только для входящих
+                const peerId = outgoing ? 0 : (it.callerId || 0);
+                if (peerId && !contactsById[peerId]) missingIds.add(peerId);
+                byId.set(it.historyId, {
+                    hid: it.historyId, id: it.messageId || it.historyId, peerId, status,
+                    time: it.time || 0, duration, name: it.callName || ''
+                });
+            }
+            _callHistory = Array.from(byId.values()).sort((a, b) => b.time - a.time);
+            const ids = Array.from(missingIds).filter(id => !requestedContactIds.has(id));
+            if (ids.length) { ids.forEach(id => requestedContactIds.add(id)); send(32, { contactIds: ids }); }
+            renderCallsList();
         }
 
         // Ответ на opcode 79: payload.history — массив {message:{sender,
@@ -11608,7 +11648,7 @@
             const statusIcon = { outgoing: '↗', incoming: '↙', missed: '↙', canceled: '↗' };
             const statusColor = { outgoing: '#4CD964', incoming: '#4CD964', missed: '#E53935', canceled: '#8A9199' };
             list.innerHTML = _callHistory.map(c => {
-                const name = c.peerId ? contactNameFromPayload(contactsById[c.peerId] || { id: c.peerId }) : 'Неизвестно';
+                const name = c.peerId ? contactNameFromPayload(contactsById[c.peerId] || { id: c.peerId }) : (c.name || 'Неизвестно');
                 const avatarUrl = c.peerId ? memberAvatarUrl(c.peerId) : null;
                 const initial = getInitials(name);
                 const avatarHtml = avatarUrl
@@ -17466,6 +17506,27 @@
                         } else {
                             log('❌ Не удалось обновить профиль: ' + (data.payload?.localizedMessage || 'сервер отклонил запрос'), 'error');
                         }
+                        return;
+                    }
+                    if (data.opcode === 163) {
+                        // CALL_HISTORY — новая история звонков (MAX 26.19.2)
+                        if (data.cmd === 256) {
+                            handleCallHistory163(data.payload);
+                        } else if (_callHistoryUse163) {
+                            _callHistoryUse163 = false; // сервер не принял — старый опкод 79
+                            send(79, {});
+                        }
+                        return;
+                    }
+                    if (data.opcode === 165) {
+                        // NOTIF_CALL_HISTORY — пуш: история изменилась
+                        if (!document.getElementById('callsList')?.classList.contains('hidden')) requestCallHistory();
+                        else _callHistorySync = 0;
+                        return;
+                    }
+                    if (data.opcode === 164 && data.cmd === 256) {
+                        // CALL_HISTORY_CLEAR выполнен
+                        _callHistory = []; _callHistorySync = 0; renderCallsList();
                         return;
                     }
                     if (data.opcode === 79) {
