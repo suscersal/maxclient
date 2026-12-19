@@ -24,3 +24,6 @@ android/app/src/main/python/tg/
 *.zip
 e2e_keys.json
 img_cache/
+
+# локальная декомпиляция MAX APK (scripts/fetch-max-apk.py)
+max-apk/

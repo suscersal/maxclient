@@ -1,0 +1,72 @@
+name: Decompile MAX APK
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "Ссылка на APK (пусто = trk.mail.ru/c/tmi7y5 с download.max.ru)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  JADX_VERSION: "1.5.1"
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download MAX APK
+        id: dl
+        env:
+          MAX_APK_URL: ${{ inputs.apk_url || vars.MAX_APK_URL }}
+        run: |
+          pip install requests
+          python scripts/fetch-max-apk.py max-apk
+
+      # Уже декомпилированная версия (по sha256) помечается ключом кеша.
+      - name: Check if this APK was already processed
+        id: seen
+        uses: actions/cache@v4
+        with:
+          path: max-apk/.done
+          key: max-apk-${{ steps.dl.outputs.sha256 }}
+
+      - name: Install jadx
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o jadx.zip \
+            "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip"
+          unzip -q jadx.zip -d jadx
+
+      - name: Decompile
+        if: steps.seen.outputs.cache-hit != 'true'
+        env:
+          JADX_OPTS: "-Xmx6g"
+        run: |
+          jadx/bin/jadx -d max-apk/out --threads-count 2 max-apk/max.apk || true
+          test -d max-apk/out/sources
+          touch max-apk/.done
+
+      - name: Upload decompiled sources
+        if: steps.seen.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: max-decompiled-${{ steps.dl.outputs.sha256 }}
+          path: max-apk/out
+          retention-days: 30
