@@ -11595,6 +11595,27 @@
             renderCallsList();
         }
 
+        function handleCallHistoryNotif(payload) {
+            const action = String(payload?.action || '').toUpperCase();
+            const sync = payload?.callHistorySync;
+            const prev = payload?.prevCallHistorySync;
+            const listOpen = !document.getElementById('callsList')?.classList.contains('hidden');
+            // нет полей или разрыв цепочки синхронизации — перечитываем историю целиком
+            const gap = prev && _callHistorySync && String(prev) !== String(_callHistorySync);
+            if ((action !== 'ADD' && action !== 'REMOVE') || gap) {
+                if (listOpen) requestCallHistory(true); else _callHistorySync = 0;
+                return;
+            }
+            if (action === 'ADD') {
+                handleCallHistory163({ callHistoryItems: payload.callHistoryItems, callHistorySync: sync });
+            } else {
+                const gone = new Set((payload.historyIds || []).map(String));
+                _callHistory = _callHistory.filter(c => !gone.has(String(c.hid)));
+                if (sync) _callHistorySync = sync;
+                renderCallsList();
+            }
+        }
+
         // Ответ на opcode 79: payload.history — массив {message:{sender,
         // time, id, attaches:[{_type:'CALL', contactIds, hangupType,
         // duration}]}}. Разбор в точности по Komet: CallsModule.
@@ -17519,9 +17540,10 @@
                         return;
                     }
                     if (data.opcode === 165) {
-                        // NOTIF_CALL_HISTORY — пуш: история изменилась
-                        if (!document.getElementById('callsList')?.classList.contains('hidden')) requestCallHistory();
-                        else _callHistorySync = 0;
+                        // NOTIF_CALL_HISTORY — инкрементальный пуш (MAX 26.19.2):
+                        // {action: ADD|REMOVE, callHistorySync, prevCallHistorySync,
+                        //  callHistoryItems, historyIds}. Формат из декомпиляции APK.
+                        handleCallHistoryNotif(data.payload);
                         return;
                     }
                     if (data.opcode === 164 && data.cmd === 256) {
