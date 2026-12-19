@@ -5981,6 +5981,45 @@ def api_sessions_close():
     return jsonify({"ok": True})
 
 
+def _to_int_id(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return v
+
+
+@app.route("/api/photo-refresh", methods=["POST"])
+def api_photo_refresh():
+    """Свежие ссылки на фото из сообщений (opcode 203, PHOTO_URL_REFRESH в MAX 26.19.2).
+
+    Тело: {"items": [{"chatId": .., "messageId": .., "photoIds": [..]}, ...]}.
+    Ответ сервера — {"media": [attach, ...]} с обновлёнными URL (формат взят из APK,
+    в Komet этого опкода нет).
+    """
+    data = request.get_json(silent=True) or {}
+    items = []
+    for it in (data.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        ids = [_to_int_id(x) for x in (it.get("photoIds") or [])]
+        if not ids or it.get("chatId") is None or it.get("messageId") is None:
+            continue
+        items.append({"chatId": _to_int_id(it["chatId"]), "messageId": _to_int_id(it["messageId"]),
+                      "photoIds": ids})
+    if not items:
+        return jsonify({"error": "items пуст"}), 400
+    try:
+        packet = _op_via_session(203, {"media": items})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    if not packet:
+        return jsonify({"error": "Нет ответа от сервера"}), 502
+    pl = packet.get("payload") or {}
+    if packet.get("cmd") != 256:
+        return jsonify({"error": (pl.get("localizedMessage") or pl.get("message") or "Ошибка сервера")}), 502
+    return jsonify(stringify_big_ints({"media": pl.get("media") or []}))
+
+
 _file_url_lock = threading.Lock()
 _file_url_cache = {}   # (fileId, chatId, messageId) -> (время, url)
 
