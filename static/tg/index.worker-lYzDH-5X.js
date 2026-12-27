@@ -67,7 +67,7 @@ function __mxCall(op,payload,bg){
   return new Promise(function(res,rej){
     /* приоритеты: 0 — отправка (op 64), 1 — обычные (история, истории-сторис, счётчики), 2 — фоновые (стикеры 26/27/28/29/259).
        Раньше пачка последовательных запросов стикеров стояла в FIFO перед загрузкой истории чата и лент историй. */
-    var pr=bg?2:op===64?0:(op===26||op===27||op===28||op===29||op===259||op===208||op===210||(op===48&&payload&&payload.chatIds&&payload.chatIds.length>1)?2:1);
+    var pr=bg?2:op===64?0:(op===96||op===26||op===27||op===28||op===29||op===259||op===208||op===210||(op===48&&payload&&payload.chatIds&&payload.chatIds.length>1)?2:1);
     var job={op:op,payload:payload,res:res,rej:rej,p:pr,t:Date.now()},q=__mx.qs||(__mx.qs=[]),i=0;if(pr<2)__mx.lastNormal=Date.now();
     while(i<q.length&&q[i].p<=pr)i++;q.splice(i,0,job);
     __mxPump()})}
@@ -630,11 +630,20 @@ function __mxApplyFavs(){
   fav.forEach(function(cid){var k=__mx.chatKey[cid];if(k)Fd.add(k)})}
 async function __mxFolders(){
   try{var p=await __mxCall(272,{folderSync:0}),fs=(p&&p.folders)||[];
-    __mx.folder=fs.find(__mxIsAll)||null;__mxApplyFavs()}catch(e){__mxLog("folders failed",e)}}
+    __mx.folder=fs.find(__mxIsAll)||null;
+    var old=Array.from(Fd);__mxApplyFavs();
+    __mxIdbPut("folder:"+__mxAcc,JSON.stringify(__mx.folder));
+    if(__mx.pinsShown&&old.join()!==Array.from(Fd).join()){
+      var peer=function(k){return{_:"dialogPeer",peer:k[0]==="u"?{_:"peerUser",user_id:Number(k.slice(1))}:{_:"peerChat",chat_id:Number(k.slice(1))}}};
+      old.forEach(function(k){if(!Fd.has(k))Vd({_:"updateDialogPinned",pFlags:{},peer:peer(k)})});
+      Array.from(Fd).reverse().forEach(function(k){if(old.indexOf(k)<0)Vd({_:"updateDialogPinned",pFlags:{pinned:!0},peer:peer(k)})})}}catch(e){__mxLog("folders failed",e)}}
 var __mxSync0=__mxSync;
 __mxSync=function(){
   if(__mx.sync3)return __mx.sync3;
-  __mx.sync3=__mxSync0().then(function(){return __mxFolders()}).catch(function(e){__mx.sync3=null;throw e});
+  __mx.sync3=__mxSync0().then(function(){return __mxIdbGet("folder:"+__mxAcc)}).then(function(v){
+    var c=null;try{c=v?JSON.parse(v):null}catch(e){}
+    if(c){__mx.folder=c;__mxApplyFavs()}
+    __mx.pinsShown=1;__mxFolders()}).catch(function(e){__mx.sync3=null;throw e});
   return __mx.sync3};
 async function __mxToggleDialogPin(e){
   await __mxSync();

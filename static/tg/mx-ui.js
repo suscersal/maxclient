@@ -4,6 +4,7 @@
    Данные профиля приходят из воркера по BroadcastChannel "mx-ui" (см. ext6 в index.worker-*.js),
    остальное — из REST-ручек bridge (/api/...). Точка входа: window.__mxOpen(id, title). */
 (function () {
+  var snow = { cv: null, raf: 0, onresize: null };
   'use strict';
   if (window.__mxUi) return;
 
@@ -1204,7 +1205,6 @@
 
   /* ------------------------------------------------------------ сезонный снег (по Komet 0.5.24: seasonal_snow.dart)
      Лёгкий снег с 1 декабря по 3 января; можно включить/выключить в «Ещё». */
-  var snow = { cv: null, raf: 0, onresize: null };
   function snowSeason() { var d = new Date(); return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 3); }
   function snowWanted() { var v = lsGet('maxclient_snow', ''); return v === '1' || (v !== '0' && snowSeason()); }
   function snowStop() {
