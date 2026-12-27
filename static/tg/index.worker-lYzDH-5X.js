@@ -60,13 +60,13 @@ function __mxConnect(){
 /* Зависшее (полуоткрытое) соединение с relay: сокет «жив», но ответов нет — все следующие запросы, включая отправку, молча падали.
    Теперь «нет ack» / долгая тишина закрывают сокет, и следующий вызов открывает новый. */
 function __mxResetWs(why){var w=__mx.ws;__mx.ready=null;__mx.ws=null;__mxLog("relay: нет ответа, переподключаюсь —",why);try{w&&w.close()}catch(x){}}
-function __mxCall(op,payload){
+function __mxCall(op,payload,bg){
   /* Очередь вызовов в MAX строго последовательная (ответ ждём по порядку), но отправка сообщения (op 64) идёт вне очереди:
      раньше она стояла позади загрузки истории/аватарок/счётчиков, а зависший вызов блокировал очередь до 8 с. */
   return new Promise(function(res,rej){
     /* приоритеты: 0 — отправка (op 64), 1 — обычные (история, истории-сторис, счётчики), 2 — фоновые (стикеры 26/27/28/29/259).
        Раньше пачка последовательных запросов стикеров стояла в FIFO перед загрузкой истории чата и лент историй. */
-    var pr=op===64?0:(op===26||op===27||op===28||op===29||op===259||op===208||op===210||(op===48&&payload&&payload.chatIds&&payload.chatIds.length>1)?2:1);
+    var pr=bg?2:op===64?0:(op===26||op===27||op===28||op===29||op===259||op===208||op===210||(op===48&&payload&&payload.chatIds&&payload.chatIds.length>1)?2:1);
     var job={op:op,payload:payload,res:res,rej:rej,p:pr,t:Date.now()},q=__mx.qs||(__mx.qs=[]),i=0;if(pr<2)__mx.lastNormal=Date.now();
     while(i<q.length&&q[i].p<=pr)i++;q.splice(i,0,job);
     __mxPump()})}
@@ -180,7 +180,17 @@ function __mxRetry19(n){__mx.t19=[2000,6000,20000][n]||20000;__mx.a19=[2000,4000
 __mx.del=__mx.del||{};
 function __mxIdb(){return __mx.idbP||(__mx.idbP=new Promise(function(res,rej){try{var r=indexedDB.open("mxsnap",1);r.onupgradeneeded=function(){r.result.createObjectStore("kv")};r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}}catch(e){rej(e)}}))}
 function __mxSnapGet(){return __mxIdb().then(function(db){return new Promise(function(res){var q=db.transaction("kv","readonly").objectStore("kv").get("op19:"+__mxAcc);q.onsuccess=function(){try{res(q.result?JSON.parse(q.result):null)}catch(e){res(null)}};q.onerror=function(){res(null)}})}).catch(function(){return null})}
-function __mxSnapSave(p){__mx.snapP=p;clearTimeout(__mx.snapT);__mx.snapT=setTimeout(__mxSnapFlush,3000)}
+/* Фоновая предзагрузка истории свежих чатов: первое открытие идёт из IndexedDB, без ожидания MAX. */
+async function __mxPrefetch(p){
+  if(__mx.prefetched)return;__mx.prefetched=1;
+  var list=(p.chats||[]).filter(function(c){return c&&c.id!=null&&c.lastMessage}).sort(function(a,b){return(b.lastEventTime||0)-(a.lastEventTime||0)}).slice(0,30);
+  for(var i=0;i<list.length;i++){
+    try{var c=list[i],hw=await __mxHistGet(c.id);
+      if(hw&&(hw.t||0)>=(c.lastEventTime||0))continue;
+      var r=await __mxCall(49,{chatId:c.id,from:Date.now()+864e5,forward:0,backward:50,getMessages:true},true);
+      __mxHistSave(c.id,(r&&r.messages)||[])
+    }catch(x){__mxLog("history: предзагрузка не удалась",x&&x.message||x)}}}
+function __mxSnapSave(p){__mxPrefetch(p);__mx.snapP=p;clearTimeout(__mx.snapT);__mx.snapT=setTimeout(__mxSnapFlush,3000)}
 function __mxSnapFlush(){try{var p=__mx.snapP;if(!p)return;var q={};Object.keys(p).forEach(function(k){q[k]=p[k]});q.chats=(p.chats||[]).map(function(c){return c&&c.lastMessage&&c.lastMessage.__ct!=null?Object.assign({},c,{lastMessage:__mxRawClean(c.lastMessage)}):c});
   /* контакты копим со всей сессии (авторы историй, отправители в группах, собеседники) — следующий старт не ждёт op 32 */
   q.contacts=Object.keys(__mx.contacts).map(function(k){return __mx.contacts[k]});
@@ -1749,13 +1759,13 @@ __mxM["messages.getHistory"]=async function(e){
   var gh=Gd["messages.getHistory"];
   try{
     var lim0=e.limit||50;
-    if(!e.offset_id&&!e.max_id&&!e.min_id&&!(e.add_offset||0)){
+    {
       await __mxSync();
       var t=kd(e.peer),cid=t!=null?__mx.keyChat[t]:null,tr=__mx.hcTried||(__mx.hcTried={});
       if(cid!=null&&!__mx.loaded[t]&&!tr[t]){
         tr[t]=1;
         var hw=await __mxHistGet(cid);
-        if(hw&&hw.msgs&&hw.msgs.length&&Date.now()-(hw.t||0)<2592e5&&(hw.msgs.length>=lim0||hw.full)){
+        if(hw&&hw.msgs&&hw.msgs.length&&Date.now()-(hw.t||0)<2592e6&&(hw.msgs.length>=lim0||hw.full)){
           __mxAddMsgs(t,hw.msgs);__mx.loaded[t]=1;
           __mxLog("history: из сохранённого окна",t,hw.msgs.length,"сообщ., возраст, мин",Math.round((Date.now()-hw.t)/6e4));
           setTimeout(function(){__mxHistBg(t,cid,hw.msgs)},0)}}}

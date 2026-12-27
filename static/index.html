@@ -13993,24 +13993,28 @@
         // и переприменяем пометку к свежеполученным сообщениям в renderMessages.
         const deletedIdsByChatId = {};
 
-        // Подгружает с диска ID сообщений, помеченных удалёнными для конкретного
-        // чата, и складывает их в deletedIdsByChatId — вызывается перед запросом
-        // истории чата у сервера, чтобы пометку можно было сразу переприменить.
-        async function preloadDeletedIdsForChat(chatId) {
-            try {
-                const res = await fetch('/api/messages-cache?chatId=' + encodeURIComponent(chatId));
-                const json = await res.json();
-                const set = new Set();
-                if (json.success && json.data && Array.isArray(json.data.messages)) {
-                    json.data.messages.forEach(m => {
-                        if (m && m.deleted) set.add(String(m.id));
-                    });
-                }
-                deletedIdsByChatId[chatId] = set;
-            } catch (e) {
-                // Не критично — просто не переприменим пометку в этот раз.
-                deletedIdsByChatId[chatId] = deletedIdsByChatId[chatId] || new Set();
+        // Весь дисковый кэш одним запросом при старте — дальше чаты
+        // открываются из памяти без ожидания.
+        let messagesCachePreload = null;
+        function preloadMessagesCache() {
+            if (!messagesCachePreload) {
+                messagesCachePreload = fetch('/api/messages-cache')
+                    .then(res => res.json())
+                    .then(json => {
+                        Object.entries(json.data || {}).forEach(([chatId, entry]) => {
+                            const arr = messagesByChatId[chatId] || (messagesByChatId[chatId] = []);
+                            const ids = new Set(arr.map(m => String(m.id)));
+                            (entry.messages || []).forEach(m => {
+                                if (!ids.has(String(m.id))) arr.push(m);
+                            });
+                            arr.sort((a, b) => (a.time || 0) - (b.time || 0));
+                            const deleted = deletedIdsByChatId[chatId] || (deletedIdsByChatId[chatId] = new Set());
+                            arr.forEach(m => { if (m.deleted) deleted.add(String(m.id)); });
+                        });
+                    })
+                    .catch(() => { messagesCachePreload = null; });
             }
+            return messagesCachePreload;
         }
 
         async function markMessagesDeleted(chatId, messageIds) {
@@ -14111,23 +14115,19 @@
             } catch (e) { /* сохранение кэша не критично — молча пропускаем */ }
         }
 
-        // Загружает сохранённые сообщения чата с диска, когда мы в офлайн-режиме
-        // и обычный send(49, ...) по вебсокету всё равно ничего не вернёт.
+        // Показывает сохранённые сообщения чата (из памяти, пришедшей с диска).
         async function loadCachedMessagesForChat(chatId) {
-            try {
-                const res = await fetch('/api/messages-cache?chatId=' + encodeURIComponent(chatId));
-                const json = await res.json();
-                if (json.success && json.data && Array.isArray(json.data.messages) && json.data.messages.length) {
-                    messagesByChatId[chatId] = json.data.messages.slice();
-                    await renderMessages({ messages: json.data.messages }, false);
-                    log('📦 Показаны сохранённые сообщения чата ' + chatId + ' (офлайн)', 'info');
-                } else {
-                    log('ℹ️ Нет сохранённых сообщений для этого чата', 'info');
-                }
-            } catch (e) {
-                log('❌ Не удалось загрузить сохранённые сообщения: ' + e.message, 'error');
+            await preloadMessagesCache();
+            if (chatId !== currentChatId) return;
+            const cached = messagesByChatId[chatId];
+            if (cached && cached.length) {
+                await renderMessages({ messages: cached.slice() }, false);
+            } else {
+                log('ℹ️ Нет сохранённых сообщений для этого чата', 'info');
             }
         }
+
+        preloadMessagesCache();
 
         function removeOfflineBanner() {
             document.getElementById('offlineCacheBanner')?.remove();
@@ -16009,7 +16009,7 @@
             updateBotWebAppButton(chat);
 
             e2eSetUiStatus(chatId, 'none');
-            e2eRestoreForChat(chatId).then(status => e2eSetUiStatus(chatId, status));
+            const e2eReady = e2eRestoreForChat(chatId).then(status => e2eSetUiStatus(chatId, status));
 
             // Имена над сообщениями в группах должны быть настоящими MAX-именами
             // отправителей (не «Контакт #id»), даже если они не сохранены в
@@ -16019,27 +16019,11 @@
                 ensureGroupMembersLoaded(chat);
             }
 
-            if (isOfflineCacheMode || !isConnected) {
-                loadCachedMessagesForChat(chatId);
-            } else {
-                // Сначала рисуем то, что уже есть в дисковом кэше — включая
-                // сообщения, удалённые локально ("у всех" или "только у
-                // меня"). Сервер после реального удаления больше НЕ присылает
-                // такие сообщения в истории чата вообще (не как "удалённые",
-                // а просто отсутствуют в ответе на send(49)) — поэтому без
-                // этого шага бабл с "🗑 Удалено" пропадал бесследно при
-                // повторном открытии чата, вместо того чтобы остаться видимым
-                // с плашкой. loadCachedMessagesForChat дозаписывает сообщения
-                // через renderMessages(..., false), который сам пропускает
-                // уже отрисованные id, так что дублей не будет.
-                loadCachedMessagesForChat(chatId).then(() => {
-                    // Подгружаем с диска ID удалённых сообщений ДО того, как придёт
-                    // ответ сервера — так renderMessages сможет сразу переприменить
-                    // пометку "удалено" к свежей истории (см. deletedIdsByChatId).
-                    preloadDeletedIdsForChat(chatId).then(() => {
-                        send(49, { chatId, from: Date.now() + 86400000, forward: 0, backward: 10, getMessages: true });
-                    });
-                });
+            // Кэш и запрос к серверу идут параллельно. Кэш рисуется и с
+            // пометками "удалено", которых в истории сервера уже нет.
+            e2eReady.catch(() => { }).then(() => loadCachedMessagesForChat(chatId));
+            if (!isOfflineCacheMode && isConnected) {
+                send(49, { chatId, from: Date.now() + 86400000, forward: 0, backward: 10, getMessages: true });
             }
         }
 
@@ -16296,6 +16280,10 @@
         }
 
         async function renderMessages(payload, prepend) {
+            const chatId = currentChatId;
+            // Пометки "удалено" из кэша должны быть готовы до первой отрисовки.
+            await preloadMessagesCache();
+            if (chatId !== currentChatId) return;
             const list = document.getElementById('messagesList');
             const existingIds = new Set();
             list.querySelectorAll('.msg-bubble[data-msg-id]').forEach(el => {
@@ -16320,6 +16308,13 @@
             }
 
             await e2ePreprocessMessages(newMessages, currentChatId);
+            if (chatId !== currentChatId) return;
+            // Пока ждали, эти же сообщения мог нарисовать параллельный вызов.
+            list.querySelectorAll('.msg-bubble[data-msg-id]').forEach(el => existingIds.add(el.dataset.msgId));
+            for (let i = newMessages.length - 1; i >= 0; i--) {
+                if (existingIds.has(String(newMessages[i].id))) newMessages.splice(i, 1);
+            }
+            if (!newMessages.length) { isLoadingMore = false; return; }
 
             updateMessagesCache(currentChatId, newMessages);
 

@@ -2346,7 +2346,7 @@ def _ensure_device_catalog_cached_background():
 _ensure_device_catalog_cached_background()
 
 
-def load_messages_cache() -> dict:
+def _read_messages_cache() -> dict:
     """Читает кэш последних сообщений по чатам (зашифрован так же, как
     session.json). Формат: {"<chatId>": {"messages": [...], "savedAt": ms}}."""
     if os.path.exists(_acct_path(MESSAGES_CACHE_FILE)):
@@ -2362,7 +2362,27 @@ def load_messages_cache() -> dict:
     return {}
 
 
+# Разобранный кеш в памяти (ключ — путь файла аккаунта): не читаем и не
+# расшифровываем весь файл на каждое открытие чата.
+_messages_mem = {}
+_messages_lock = threading.RLock()
+
+
+def load_messages_cache() -> dict:
+    with _messages_lock:
+        path = _acct_path(MESSAGES_CACHE_FILE)
+        if path not in _messages_mem:
+            _messages_mem[path] = _read_messages_cache()
+        return dict(_messages_mem[path])
+
+
 def save_messages_cache(data: dict):
+    with _messages_lock:
+        _messages_mem[_acct_path(MESSAGES_CACHE_FILE)] = dict(data)
+        _write_messages_cache(data)
+
+
+def _write_messages_cache(data: dict):
     """Сохраняет кэш последних сообщений по чатам на диск, зашифрованным
     тем же ключом, что и session.json."""
     try:
@@ -5193,11 +5213,11 @@ def post_chats_cache():
 @app.route("/api/messages-cache", methods=["GET"])
 def get_messages_cache():
     """Отдаёт последние сохранённые сообщения одного чата (для офлайн-режима).
-    ?chatId= обязателен."""
+    Без ?chatId= отдаёт все чаты разом (предзагрузка при старте)."""
     chat_id = request.args.get("chatId", "")
-    if not chat_id:
-        return jsonify({"success": False, "error": "chatId required"}), 400
     cache = load_messages_cache()
+    if not chat_id:
+        return jsonify({"success": True, "data": cache})
     entry = cache.get(chat_id)
     if entry is None:
         return jsonify({"success": False})
@@ -5217,9 +5237,10 @@ def post_messages_cache():
     trimmed = sorted(messages, key=lambda m: m.get(
         "time", 0))[-MESSAGES_CACHE_LIMIT:]
 
-    cache = load_messages_cache()
-    cache[chat_id] = {"messages": trimmed, "savedAt": int(time.time() * 1000)}
-    save_messages_cache(cache)
+    with _messages_lock:
+        cache = load_messages_cache()
+        cache[chat_id] = {"messages": trimmed, "savedAt": int(time.time() * 1000)}
+        save_messages_cache(cache)
     return jsonify({"success": True})
 
 

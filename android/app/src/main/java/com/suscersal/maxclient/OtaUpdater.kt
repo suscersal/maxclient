@@ -68,16 +68,41 @@ object OtaUpdater {
 
     fun hotpatchDir(ctx: Context): File = File(ctx.filesDir, "hotpatch")
 
+    private fun stagingDir(ctx: Context): File = File(ctx.filesDir, "hotpatch_next")
+
+    private val checking = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Вызывать ДО запуска Python-сервера, без сети. Применяет обновление,
+     * скачанное в фоне в прошлый раз, и возвращает папку hotpatch (или null).
+     */
+    @Synchronized
+    fun applyPending(ctx: Context): File? {
+        invalidateHotpatchIfAppWasUpdated(ctx)
+        val next = stagingDir(ctx)
+        val marker = File(next, ".ready")
+        if (marker.isFile) {
+            val version = marker.readText()
+            val dir = hotpatchDir(ctx)
+            dir.deleteRecursively()
+            if (next.renameTo(dir)) {
+                File(dir, ".ready").delete()
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_VERSION, version).apply()
+            }
+        }
+        return existingHotpatchOrNull(ctx)
+    }
+
     /**
      * Вызывать из фонового потока (не UI thread) — делает сетевые запросы.
      * Колбэки listener'а вызывающая сторона сама переводит на UI-поток при
      * необходимости (см. MainActivity).
      */
     fun checkAndUpdate(ctx: Context, listener: ProgressListener) {
+        if (!checking.compareAndSet(false, true)) return
         try {
             listener.onProgress(0, "Проверка обновлений…")
-
-            invalidateHotpatchIfAppWasUpdated(ctx)
 
             val releasesArray = httpGetJsonArray(RELEASES_LIST_URL)
             if (releasesArray.length() == 0) {
@@ -126,19 +151,26 @@ object OtaUpdater {
 
             // Даже если версия совпадает, но папки ещё нет (первый запуск
             // после установки) — качаем всё равно.
-            if (localVersion == remoteVersion && dir.exists()) {
+            val next = stagingDir(ctx)
+            val staged = File(next, ".ready")
+            if ((localVersion == remoteVersion && dir.exists()) ||
+                (staged.isFile && staged.readText() == remoteVersion)) {
                 listener.onFinished(dir, false)
                 return
             }
 
-            dir.mkdirs()
+            // Качаем в отдельную папку: работающий сервер читает hotpatch,
+            // менять файлы под ним нельзя.
+            next.deleteRecursively()
+            if (dir.exists()) dir.copyRecursively(next, overwrite = true)
+            next.mkdirs()
 
             val names = remoteFiles.keys().asSequence().toList()
             var done = 0
             var downloaded = 0
             for (name in names) {
                 val expectedHash = remoteFiles.getString(name)
-                val destFile = File(dir, name)
+                val destFile = File(next, name)
                 val actualHash = if (destFile.exists()) sha256(destFile) else null
                 Log.d(
                     "OtaUpdater",
@@ -170,14 +202,17 @@ object OtaUpdater {
                 )
             }
 
-            prefs.edit().putString(KEY_VERSION, remoteVersion).apply()
-            listener.onFinished(dir, true)
+            // Маркер пишется последним: недокачанная папка не применится.
+            staged.writeText(remoteVersion)
+            listener.onFinished(next, true)
         } catch (e: Exception) {
             // Нет сети / GitHub недоступен / репозиторий приватный и т.п. —
             // не блокируем запуск приложения, просто работаем на том, что
             // уже было скачано раньше (или на версии из APK, если ничего
             // ещё не скачивалось).
             listener.onFinished(existingHotpatchOrNull(ctx), false)
+        } finally {
+            checking.set(false)
         }
     }
 
@@ -208,6 +243,7 @@ object OtaUpdater {
 
         if (seenVersionCode != -1 && currentVersionCode > seenVersionCode) {
             hotpatchDir(ctx).deleteRecursively()
+            stagingDir(ctx).deleteRecursively()
             prefs.edit()
                 .remove(KEY_VERSION)
                 .putInt(KEY_APP_VERSION_CODE, currentVersionCode)

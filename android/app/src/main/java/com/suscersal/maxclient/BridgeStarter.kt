@@ -34,13 +34,12 @@ object BridgeStarter {
         synchronized(lock) {
             if (!MainActivity.serverStartedInProcess) {
                 // Тот же флаг, что у MainActivity: она не запустит второй сервер на занятом порту,
-                // а при скачанном обновлении перезапустит процесс (см. onFinished в MainActivity).
+                // скачанное обновление применится при следующем запуске.
                 MainActivity.serverStartedInProcess = true
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(app))
                 }
-                val hotpatch = OtaUpdater.hotpatchDir(app)
-                val hotpatchPath = if (hotpatch.isDirectory) hotpatch.absolutePath else ""
+                val hotpatchPath = OtaUpdater.applyPending(app)?.absolutePath ?: ""
                 val sessionFile = File(app.filesDir, "session.json").absolutePath
                 Thread {
                     try {
