@@ -69,8 +69,14 @@ if os.path.isdir(assets_src):
 tg_src = os.path.join(src, "tg")
 if os.path.isdir(tg_src):
     for fname in sorted(os.listdir(tg_src)):
-        if (fname.startswith("index.worker-") and fname.endswith(".js")) or fname == "mx-ui.js" or fname.startswith("mx-ui-"):
+        if fname.startswith(("index.worker-", "index-", "apiManagerProxy-", "settings-", "state-",
+                             "buttonMenu-", "sw-", "mx-ui")) and fname.endswith((".js", ".css")):
             hash_and_copy(f"tg/{fname}", os.path.join(tg_src, fname))
+
+# Страница /tg/ — под уникальным именем (см. tg_index в bridge.py).
+tg_page = os.path.join(tg_src, "index.html")
+if os.path.isfile(tg_page):
+    hash_and_copy("tg/ota-index.html", tg_page)
 
 with open(os.path.join(out_dir, "version.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)

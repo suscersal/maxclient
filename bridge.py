@@ -3162,7 +3162,12 @@ def serve_lottie_lib():
 def tg_index():
     """Интерфейс на базе Telegram Web K (static/tg), данные — из /relay."""
     try:
-        with open(os.path.join(TG_DIR, "index.html"), "r", encoding="utf-8") as fh:
+        # OTA кладёт страницу /tg/ как ota-index.html: имена ассетов релиза плоские,
+        # и "index.html" уже занят классическим интерфейсом.
+        page = os.path.join(TG_OVERLAY_DIR, "ota-index.html")
+        if not os.path.isfile(page):
+            page = os.path.join(TG_DIR, "index.html")
+        with open(page, "r", encoding="utf-8") as fh:
             html = fh.read()
         html = html.replace("/*TG_BOOT*/null", json.dumps(_tg_boot_info()), 1)
         resp = Response(html, mimetype="text/html")
@@ -3174,7 +3179,7 @@ def tg_index():
 
 
 # Файлы /tg/, которые правятся на месте (имя с хэшем прежнее): всегда no-cache, и по ним считается build.
-_TG_LIVE_PREFIXES = ("index.worker-", "mx-ui", "buttonMenu-", "apiManagerProxy-", "settings-", "state-", "sw-")
+_TG_LIVE_PREFIXES = ("index.worker-", "index-", "mx-ui", "buttonMenu-", "apiManagerProxy-", "settings-", "state-", "sw-")
 
 
 def _tg_boot_info():
