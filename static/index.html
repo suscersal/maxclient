@@ -4839,6 +4839,7 @@
         }
     </style>
     <script src="calls.js"></script>
+    <script src="asr.js"></script>
 </head>
 
 <body>
@@ -6480,10 +6481,35 @@
             return data.text;
         }
 
+        // Сначала распознаём на устройстве (TinyASR). false — не вышло, дальше путь через сервер MAX.
+        async function transcribeLocally(uid, getUrl) {
+            const box = document.getElementById(uid + '_transcript');
+            const btn = document.getElementById(uid + '_t_btn');
+            if (!box || !window.mxAsr) return false;
+            if (btn) { btn.disabled = true; btn.textContent = '…'; }
+            showTranscriptBox(box);
+            box.style.color = '#888';
+            box.textContent = 'Распознаю на устройстве… (в первый раз скачивается модель, ~33 МБ)';
+            try {
+                const text = await window.mxAsr.transcribe(await getUrl());
+                box.style.color = text ? '' : '#888';
+                box.textContent = text || '(пусто — речь не распознана)';
+                return true;
+            } catch (e) {
+                console.warn('[transcribe][tinyasr] не удалось:', e.message);
+                box.textContent = '⚠️ Локально распознать не удалось: ' + e.message;
+                return false;
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = '📝'; }
+            }
+        }
+
         async function transcribeVoiceMessage(uid, messageId, chatId, audioId, rawUrl, force) {
             console.debug('[transcribe] старт распознавания (нажата кнопка 📝):', { uid, messageId, chatId, audioId, force: !!force });
 
-            // Расшифровка не полностью локальная: запрос (opcode 202) уходит
+            if (rawUrl && await transcribeLocally(uid, () => '/video?url=' + encodeURIComponent(rawUrl))) return;
+
+            // Запасной путь не локальный: запрос (opcode 202) уходит
             // на сервер MAX от своей же авторизованной сессии — внешних
             // провайдеров/своих серверов в этом клиенте больше нет (как и в
             // Komet — там тоже только штатный путь, см.
@@ -6763,6 +6789,20 @@
         // провайдера — его в этом клиенте больше нет.
         async function transcribeVideoNote(uid, messageId, chatId, videoId) {
             console.debug('[transcribe][video-note] старт распознавания (нажата кнопка 📝):', { uid, messageId, chatId, videoId });
+
+            const local = await transcribeLocally(uid, async () => {
+                const d = document.getElementById(uid).dataset;
+                const res = await fetch('/api/video-sources', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ messageId, chatId, token: d.token, videoId: d.videoId }),
+                });
+                const s = (await res.json()).sources || {};
+                const url = s['480p'] || s['720p'] || Object.values(s)[0];
+                if (!url) throw new Error('нет ссылки на видео');
+                return '/video?url=' + encodeURIComponent(url);
+            });
+            if (local) return;
 
             const confirmed = window.confirm(
                 'Аудиодорожка этого видео-кружка будет отправлена на сервер ' +

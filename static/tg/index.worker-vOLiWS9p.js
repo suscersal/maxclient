@@ -369,7 +369,7 @@ function __mxMedia(key,o,m){
     if(lot)rec.lottie=lot;
     media=__mxDocMedia(id,date,lot?"application/x-tgsticker":"image/webp",0,[{_:"documentAttributeImageSize",w:sw,h:sh},{_:"documentAttributeSticker",pFlags:{},alt:(pick.tags&&pick.tags[0])||"🙂",stickerset:pick.setId!=null?{_:"inputStickerSetID",id:String(pick.setId),access_hash:"1"}:{_:"inputStickerSetEmpty"}},{_:"documentAttributeFilename",file_name:lot?"AnimatedSticker.tgs":"sticker.webp"}])}
   var tmid=type==="AUDIO"?(pick.audioId!=null?pick.audioId:pick.mediaId):(type==="VIDEO"?pick.videoId:null);
-  if(tmid!=null&&tmid!==undefined)__mx.trans[o.id]={chatId:cid,msgId:String(m.id),mediaId:tmid};
+  if(tmid!=null&&tmid!==undefined)__mx.trans[o.id]={chatId:cid,msgId:String(m.id),mediaId:tmid,media:id};
   o.media=media;
   if(!m.text||/^📎 /.test(o.message))o.message=m.text||"";
   if(extra)__mxLog("extra photos not split",m.id,extra)}
@@ -605,9 +605,25 @@ __mxSync=function(){return __mxSyncP0().then(function(x){__mxFreePremium(cc);__m
 function __mxJB(k,v){return{_:"jsonObjectValue",key:k,value:{_:"jsonBool",value:v}}}
 function __mxAppConfig(){return{_:"help.appConfig",hash:0,config:{_:"jsonObject",value:[__mxJB("premium_purchase_blocked",!0),__mxJB("premium_playmarket_direct_currency_list",!1)]}}}
 /* ---- расшифровка голосовых/кружков: opcode 202 через /api/transcribe/max-native (как в index.html) ---- */
+/* TinyASR на устройстве: распознаёт страница (/asr.js), воркер шлёт ей ссылку по BroadcastChannel "mx-asr" */
+function __mxAsrLocal(url){
+  return new Promise(function(ok,fail){
+    var bc=new BroadcastChannel("mx-asr"),id=Date.now()+":"+Math.random();
+    function done(fn,v){clearTimeout(timer);bc.close();fn(v)}
+    var timer=setTimeout(function(){done(fail,new Error("страница не ответила"))},3000);
+    bc.onmessage=function(ev){var d=ev.data;if(!d||d.id!==id)return;
+      if(d.t==="ack"){clearTimeout(timer);timer=setTimeout(function(){done(fail,new Error("таймаут распознавания"))},300000)}
+      else if(d.t==="res"){d.error?done(fail,new Error(d.error)):done(ok,d.text)}};
+    bc.postMessage({t:"req",id:id,url:url})})}
 async function __mxTranscribe(e){
   var mid=e&&e.msg_id,t=__mx.trans[mid],maxId=__mx.maxIdOf[mid];
   if(!t)throw{code:400,type:"MSG_VOICE_MISSING",handled:!0};
+  try{
+    var rec=__mx.media[t.media],src=rec&&await __mxMediaUrl(rec);
+    if(!src)throw new Error("нет ссылки на аудио");
+    var local=await __mxAsrLocal("/video?url="+encodeURIComponent(src));
+    return{_:"messages.transcribedAudio",pFlags:{},transcription_id:String(mid),text:local||"(речь не распознана)"}
+  }catch(er){__mxLog("tinyasr failed",String(er&&er.message||er))}
   var last="";
   for(var n=0;n<5;n++){
     try{

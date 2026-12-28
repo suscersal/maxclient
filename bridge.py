@@ -3234,7 +3234,7 @@ def _tg_nocache(resp, rel, live=False):
     return resp
 
 
-_STATIC_FALLBACK_NAMES = {"calls.js", "index.html", "manifest.json", "loading.gif", "avatars.json"}
+_STATIC_FALLBACK_NAMES = {"calls.js", "asr.js", "asr-worker.js", "index.html", "manifest.json", "loading.gif", "avatars.json"}
 
 
 def _baked_static_dirs():
@@ -4285,6 +4285,49 @@ def refresh_device_catalog():
     threading.Thread(target=lambda: ensure_device_catalog_cached(
         force=True), daemon=True).start()
     return jsonify({"ok": True, "refreshing": True})
+
+
+# --- TinyASR (распознавание на устройстве, WASM в браузере) -------------------
+# Бридж только раздаёт файлы: при первом запросе качает их с GitHub (фиксированный
+# коммит, проверка sha256) и кладёт рядом с сессией. tinyasr и модели — GPL-3.0.
+_TINYASR_BASE = ("https://raw.githubusercontent.com/dkaraush/tinyasr/"
+                 "39021c5372df3d311c9968583c60331e03ab097b/")
+_TINYASR_FILES = {
+    "tinyasr.wasm": ("web/tinyasr.wasm",
+        "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7"),
+    "tinyasr-relaxed.wasm": ("web/tinyasr-relaxed.wasm",
+        "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d"),
+    "en-ru-uk.tzf.gz": ("models/en-ru-uk.tzf.gz",
+        "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"),
+    "silero_vad.onnx.gz": ("models/silero_vad.onnx.gz",
+        "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"),
+}
+_tinyasr_lock = threading.Lock()
+
+
+@app.route("/tinyasr/<name>")
+def tinyasr_file(name):
+    import hashlib
+    if name not in _TINYASR_FILES:
+        return jsonify({"error": "неизвестный файл"}), 404
+    rel, digest = _TINYASR_FILES[name]
+    folder = os.path.join(os.path.dirname(os.path.abspath(SESSION_FILE)), "tinyasr")
+    path = os.path.join(folder, name)
+    with _tinyasr_lock:
+        if not os.path.isfile(path):
+            try:
+                with urllib.request.urlopen(_TINYASR_BASE + rel, timeout=120) as resp:
+                    data = resp.read()
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError("не сошлась контрольная сумма")
+                os.makedirs(folder, exist_ok=True)
+                with open(path + ".part", "wb") as f:
+                    f.write(data)
+                os.replace(path + ".part", path)
+            except Exception as e:
+                logger.warning(f"[tinyasr] {name}: {e}")
+                return jsonify({"error": f"не удалось скачать {name}: {e}"}), 502
+    return send_from_directory(folder, name, mimetype="application/octet-stream")
 
 
 @app.route("/api/transcribe/max-native", methods=["POST"])
