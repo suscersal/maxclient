@@ -41,6 +41,18 @@ function __mxCall(op,payload){
     __mx.waitAck=w;__mx.ws.send(JSON.stringify({opcode:op,payload:payload}));
     setTimeout(function(){if(w.seq==null)rej(new Error("no ack"))},8000)})})};
   var r=__mx.q.then(run,run);__mx.q=r.catch(function(){});return r}
+function __mxResort(key,arr){
+  arr=arr||[];
+  arr.sort(function(a,b){return(a.date||0)-(b.date||0)||a.id-b.id});
+  var rows=arr.map(function(o){return{o:o,old:o.id,mid:__mx.maxIdOf[o.id]}});
+  rows.forEach(function(x){delete __mx.maxIdOf[x.old]});
+  rows.forEach(function(x,i){
+    var id=1000000+i;
+    x.o.id=id;
+    if(x.mid!=null){__mx.maxIdOf[id]=x.mid;__mx.tgIdOf[x.mid]=id}
+    (__mx.sentOut[key]||[]).forEach(function(s){if(s.o===x.o)s.o.id=id});
+  });
+}
 function __mxAddMsgs(key,msgs){
   var list=msgs.slice().sort(function(a,b){return(a.time||0)-(b.time||0)}),made=[];
   var seen=__mx.seen[key]||(__mx.seen[key]={}),lim=__mx.lim[key];
@@ -59,7 +71,7 @@ function __mxAddMsgs(key,msgs){
   rest.forEach(function(o){o.id=__mx.hi++});
   fresh.forEach(function(o){__mx.tgIdOf[o.__mx]=o.id;__mx.maxIdOf[o.id]=o.__mx;
     var l=__mx.lim[key]||(__mx.lim[key]={min:o.__t,max:o.__t});if(o.__t<l.min)l.min=o.__t;if(o.__t>l.max)l.max=o.__t;delete o.__mx;delete o.__t});
-  __FC__[key]=(__FC__[key]||[]).concat(fresh).sort(function(a,b){return a.id-b.id});
+  __FC__[key]=(__FC__[key]||[]).concat(fresh).sort(function(a,b){return a.id-b.id});__mxResort(key,__FC__[key]);
   return fresh}
 function __mxSync(){
   if(__mx.syncP)return __mx.syncP;
