@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import * as acorn from 'acorn';
 import * as escope from 'eslint-scope';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const TG_DIR = path.join(here, '..', '..', 'static', 'tg');
@@ -102,8 +102,8 @@ export function loadAdapter(w, port) {
   const fakeSelf = { location: { search: '', host: `127.0.0.1:${port}`, href: `http://127.0.0.1:${port}/tg/` }, postMessage() {}, addEventListener() {}, close() {} };
   const consoleStub = { log: (...a) => logs.push(a.join(' ')), warn: () => {}, error: () => {}, info: () => {}, debug: () => {} };
   const tail = `;return {call:${n.wc},setHandler:${n.ac},mx:__mx,fc:${n.fc},M:__mxM,T:${n.tc || 'null'}}`;
-  const fn = new Function('self', 'location', 'indexedDB', 'IDBKeyRange', 'navigator', 'console', w.code + tail);
-  const api = fn(fakeSelf, fakeSelf.location, undefined, undefined, { userAgent: 'node', language: 'ru' }, consoleStub);
+  const fn = new Function('WebSocket', 'self', 'location', 'indexedDB', 'IDBKeyRange', 'navigator', 'console', w.code + tail);
+  const api = fn(WebSocket, fakeSelf, fakeSelf.location, undefined, undefined, { userAgent: 'node', language: 'ru' }, consoleStub);
   api.setHandler(u => updates.push(u));
   return { ...api, updates, logs, names: n };
 }
