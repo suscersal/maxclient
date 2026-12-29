@@ -914,7 +914,7 @@ async function __mxSendSticker(e,key,cid,im){
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:"",o:o});
   (async function(){
     try{var p=await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"STICKER",stickerId:Number(rec.stickerId)}]},notify:!0}),mm=p&&(p.message||p),mid=mm&&mm.id;
-      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
+      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[key+"|"+String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
     }catch(er){__mxLog("send sticker failed",er)}
     var l=__mx.sentOut[key],i=l?l.findIndex(function(x){return x.o===o}):-1;if(i>=0)l.splice(i,1)})();
   return{_:"updates",updates:[{_:"updateMessageID",id:o.id,random_id:e.random_id},{_:"updateNewMessage",message:o,pts:++xd,pts_count:1}],users:[],chats:[],date:date,seq:0}}
@@ -1293,11 +1293,11 @@ function __mxDelRawSave(){clearTimeout(__mx.drT);__mx.drT=setTimeout(function(){
 /* что осталось от удалённого сообщения: его сырое тело и (по возможности) байты вложений */
 function __mxDeletePush(pl){
   var cid=pl.chatId!=null?pl.chatId:(pl.chat&&pl.chat.id),key=cid!=null?__mx.chatKey[cid]:null;
-  try{var _i=(pl.messageIds||(pl.messageId!=null?[pl.messageId]:[])).map(String);__mxLog("deleted: разбор, чат",cid,"ключ",key||"нет","id",_i.length,"selfDel",_i.filter(function(i){return __mx.selfDel[i]}).length,"в кэше",_i.filter(function(i){var p=__mx.raw[String(cid)];return p&&p[i]}).length,"в ленте",_i.filter(function(i){return __mx.tgIdOf[i]!=null}).length)}catch(x){}
+  try{var _i=(pl.messageIds||(pl.messageId!=null?[pl.messageId]:[])).map(String);__mxLog("deleted: разбор, чат",cid,"ключ",key||"нет","id",_i.length,"selfDel",_i.filter(function(i){return __mx.selfDel[i]}).length,"в кэше",_i.filter(function(i){var p=__mx.raw[String(cid)];return p&&p[i]}).length,"в ленте",_i.filter(function(i){return __mx.tgIdOf[key+"|"+i]!=null}).length)}catch(x){}
   if(!key){__mxLog("deleted: чат",cid,"неизвестен воркеру — пропуск");return}
   var ids=(pl.messageIds||(pl.messageId!=null?[pl.messageId]:[])).map(String);if(!ids.length)return;
   var cs=String(cid),set=__mx.del[cs]||(__mx.del[cs]={}),ups=[];ids.forEach(function(i){set[i]=1});__mxDelSave();
-  ids.forEach(function(mid){var tg=__mx.tgIdOf[mid];if(tg==null)return;var o=(jd[key]||[]).filter(function(x){return x.id===tg})[0];if(o&&__mxDelMark(o))ups.push(o)});
+  ids.forEach(function(mid){var tg=__mx.tgIdOf[key+"|"+mid];if(tg==null)return;var o=(jd[key]||[]).filter(function(x){return x.id===tg})[0];if(o&&__mxDelMark(o))ups.push(o)});
   ups.forEach(function(o){Vd({_:"updateEditMessage",message:o,pts:++xd,pts_count:1})});
   __mxLog("deleted: чат",cid,"сообщений",ids.length,"помечено",ups.length);
   __mxDelKeep(cid,ids).catch(function(e){__mxLog("deleted keep failed",e&&e.message||e)})}
@@ -1777,7 +1777,7 @@ async function __mxHistBg(t,cid,cached){
       cached.forEach(function(m){var id=String(m.id);
         if(fids[id]||delSet[id])return;
         if(!full&&(m.time||0)<oldest)return;   /* старше свежего окна — судить нельзя */
-        var tg=__mx.tgIdOf[id];if(tg!=null)delIds.push(tg)});
+        var tg=__mx.tgIdOf[key+"|"+id];if(tg!=null)delIds.push(tg)});
       if(delIds.length)jd[t]=(jd[t]||[]).filter(function(o){return delIds.indexOf(o.id)<0})}
     if(delIds.length)Vd({_:"updateDeleteMessages",messages:delIds,pts:++xd,pts_count:delIds.length});
     var made=__mxAddMsgs(t,fresh);
