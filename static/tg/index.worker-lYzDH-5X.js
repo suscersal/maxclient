@@ -132,6 +132,18 @@ function __mxServiceAction(a,m){
   if(ev==="new")return{_:"messageActionChatCreate",title:String(a.title||""),users:[]};
   if(ev==="changeTitle")return{_:"messageActionChatEditTitle",title:String(a.title||"")};
   return{_:"messageActionCustomAction",message:__mxAttachText({attaches:[a]},!1)}}
+function __mxResort(key,arr){
+  arr=arr||[];
+  arr.sort(function(a,b){return(a.date||0)-(b.date||0)||a.id-b.id});
+  var rows=arr.map(function(o){return{o:o,old:o.id,mid:__mx.maxIdOf[o.id]}});
+  rows.forEach(function(x){delete __mx.maxIdOf[x.old]});
+  rows.forEach(function(x,i){
+    var id=1000000+i;
+    x.o.id=id;
+    if(x.mid!=null){__mx.maxIdOf[id]=x.mid;__mx.tgIdOf[x.mid]=id}
+    (__mx.sentOut[key]||[]).forEach(function(s){if(s.o===x.o)s.o.id=id});
+  });
+}
 function __mxAddMsgs(key,msgs){
   var list=msgs.slice().sort(function(a,b){return(a.time||0)-(b.time||0)}),made=[];
   var seen=__mx.seen[key]||(__mx.seen[key]={}),lim=__mx.lim[key];
@@ -155,7 +167,7 @@ function __mxAddMsgs(key,msgs){
   rest.forEach(function(o){o.id=__mx.hi++});
   fresh.forEach(function(o){__mx.tgIdOf[o.__mx]=o.id;__mx.maxIdOf[o.id]=o.__mx;
     var l=__mx.lim[key]||(__mx.lim[key]={min:o.__t,max:o.__t});if(o.__t<l.min)l.min=o.__t;if(o.__t>l.max)l.max=o.__t;delete o.__mx;delete o.__t});
-  jd[key]=(jd[key]||[]).concat(fresh).sort(function(a,b){return a.id-b.id});
+  jd[key]=(jd[key]||[]).concat(fresh).sort(function(a,b){return a.id-b.id});__mxResort(key,jd[key]);
   return fresh}
 /* первый op 19 иногда остаётся без ответа, а повтор проходит сразу — повторяем сами (до 3 попыток) */
 /* Komet (account.dart _persistEntryBannerApps): config.server["settings-entry-banners"][].items[] {appid, icon}; «sferum»/«digital» в icon */
