@@ -42,16 +42,9 @@ function __mxCall(op,payload){
     setTimeout(function(){if(w.seq==null)rej(new Error("no ack"))},8000)})})};
   var r=__mx.q.then(run,run);__mx.q=r.catch(function(){});return r}
 function __mxResort(key,arr){
-  arr=arr||[];
-  arr.sort(function(a,b){return(a.date||0)-(b.date||0)||a.id-b.id});
-  var rows=arr.map(function(o){return{o:o,old:o.id,mid:__mx.maxIdOf[o.id]}});
-  rows.forEach(function(x){delete __mx.maxIdOf[x.old]});
-  rows.forEach(function(x,i){
-    var id=1000000+i;
-    x.o.id=id;
-    if(x.mid!=null){__mx.maxIdOf[id]=x.mid;__mx.tgIdOf[x.mid]=id}
-    (__mx.sentOut[key]||[]).forEach(function(s){if(s.o===x.o)s.o.id=id});
-  });
+  /* Локальные message id глобально уникальны и неизменны: повторная нумерация
+     каждого чата от 1000000 приводила к пересечению ID и смешиванию диалогов. */
+  (arr||[]).sort(function(a,b){return(a.date||0)-(b.date||0)||a.id-b.id});
 }
 function __mxAddMsgs(key,msgs){
   var list=msgs.slice().sort(function(a,b){return(a.time||0)-(b.time||0)}),made=[];
@@ -69,7 +62,7 @@ function __mxAddMsgs(key,msgs){
   var older=lim?fresh.filter(function(o){return o.__t<lim.min}):[],rest=lim?fresh.filter(function(o){return o.__t>=lim.min}):fresh;
   for(var i=older.length-1;i>=0;i--)older[i].id=__mx.lo--;
   rest.forEach(function(o){o.id=__mx.hi++});
-  fresh.forEach(function(o){__mx.tgIdOf[o.__mx]=o.id;__mx.maxIdOf[o.id]=o.__mx;
+  fresh.forEach(function(o){__mx.tgIdOf[key+"|"+o.__mx]=o.id;__mx.maxIdOf[o.id]=o.__mx;
     var l=__mx.lim[key]||(__mx.lim[key]={min:o.__t,max:o.__t});if(o.__t<l.min)l.min=o.__t;if(o.__t>l.max)l.max=o.__t;delete o.__mx;delete o.__t});
   __FC__[key]=(__FC__[key]||[]).concat(fresh).sort(function(a,b){return a.id-b.id});__mxResort(key,__FC__[key]);
   return fresh}
@@ -106,7 +99,7 @@ function __mxPush(pl){
   var m=pl.message||pl,cid=pl.chatId!=null?pl.chatId:m.chatId,key=__mx.chatKey[cid];
   if(!key||!__FC__[key])return;
   var out=String(m.sender)===String(__mx.self);
-  if(out&&__mx.sentOut[key]&&__mx.sentOut[key].length){var i=__mx.sentOut[key].findIndex(function(s){return s.text===(m.text||"")});if(i>=0){var s=__mx.sentOut[key].splice(i,1)[0];__mx.seen[key][String(m.id)]=1;s.o.__mxid=String(m.id);__mx.tgIdOf[String(m.id)]=s.o.id;__mx.maxIdOf[s.o.id]=String(m.id);return}}
+  if(out&&__mx.sentOut[key]&&__mx.sentOut[key].length){var i=__mx.sentOut[key].findIndex(function(s){return s.text===(m.text||"")});if(i>=0){var s=__mx.sentOut[key].splice(i,1)[0];__mx.seen[key][String(m.id)]=1;s.o.__mxid=String(m.id);__mx.tgIdOf[key+"|"+String(m.id)]=s.o.id;__mx.maxIdOf[s.o.id]=String(m.id);return}}
   var made=__mxAddMsgs(key,[m]);if(!made.length)return;
   if(!out){__MC__[key]=(__MC__[key]||0)+1}
   __XC__({_:"updateNewMessage",message:made[0],pts:++__NC__,pts_count:1})}
@@ -114,7 +107,7 @@ function __mxSend(key,e,o){
   var cid=__mx.keyChat[key];if(cid==null)return;
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:e.message,o:o});
   __mxCall(64,{chatId:cid,message:{text:e.message,cid:Date.now()},notify:true}).then(function(p){
-    var mm=p&&(p.message||p),id=mm&&mm.id;if(id!=null){__mx.seen[key][String(id)]=1;o.__mxid=String(id);__mx.tgIdOf[String(id)]=o.id;__mx.maxIdOf[o.id]=String(id);var l=__mx.sentOut[key],i=l?l.findIndex(function(s){return s.o===o}):-1;if(i>=0)l.splice(i,1)}
+    var mm=p&&(p.message||p),id=mm&&mm.id;if(id!=null){__mx.seen[key][String(id)]=1;o.__mxid=String(id);__mx.tgIdOf[key+"|"+String(id)]=o.id;__mx.maxIdOf[o.id]=String(id);var l=__mx.sentOut[key],i=l?l.findIndex(function(s){return s.o===o}):-1;if(i>=0)l.splice(i,1)}
   }).catch(function(err){__mxLog("send failed",err)})}
 function __mxRead(key,maxTgId){
   var cid=__mx.keyChat[key],mid=__mx.maxIdOf[maxTgId];if(cid==null||mid==null)return;
