@@ -49,6 +49,22 @@ for (const worker of workerFiles()) {
     assert.deepEqual(h.map(x => !!x.pFlags.out), [false, true, false]);
     assert.ok(h[0].id > h[1].id && h[1].id > h[2].id);
   });
+  await test(worker, 'изоляция чатов: одинаковые MAX message id не смешивают диалоги', async E => {
+    const ah = await E.history(E.key.alice), bh = await E.history(E.key.bob);
+    const am = ah.find(x => x.message === 'Привет'), bm = bh.find(x => x.message === 'Здорово');
+    assert.ok(am && bm);
+    assert.notEqual(am.id, bm.id, 'локальные ID должны быть глобально уникальными');
+    assert.equal(E.a.mx.maxIdOf[am.id], '900001');
+    assert.equal(E.a.mx.maxIdOf[bm.id], '900001');
+    assert.equal(E.a.mx.tgIdOf[E.key.alice + '|900001'], am.id);
+    assert.equal(E.a.mx.tgIdOf[E.key.bob + '|900001'], bm.id);
+    const r = await fwd(E, E.key.bob, E.key.family, [bm.id]);
+    await sleep(250);
+    const sent = E.world.sent.at(-1);
+    assert.equal(sent.payload.message.link.chatId, 3002);
+    assert.equal(String(sent.payload.message.link.messageId), '900001');
+    assert.ok(r.updates.some(u => u._ === 'updateNewMessage'));
+  });
   await test(worker, 'история группы: отправитель — настоящий автор', async E => {
     const h = await E.history(E.key.group);
     assert.equal(h.find(x => x.message === 'Привет!').from_id.user_id, 2002);

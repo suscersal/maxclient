@@ -1,0 +1,33 @@
+name: Telegram adapter tests
+
+on:
+  push:
+    paths:
+      - "scripts/tg/**"
+      - "static/tg/index.worker-*.js"
+      - "tests/tg/**"
+      - ".github/workflows/test-tg.yml"
+  pull_request:
+    paths:
+      - "scripts/tg/**"
+      - "static/tg/index.worker-*.js"
+      - "tests/tg/**"
+      - ".github/workflows/test-tg.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install test dependencies
+        working-directory: tests/tg
+        run: npm install --no-audit --no-fund
+      - name: Run Telegram adapter regression suite
+        working-directory: tests/tg
+        run: npm test

@@ -57,7 +57,7 @@ function __mxLinks(key,o,m){
     else if(fm.sender!=null){name=String(fm.sender)===String(__mx.self)?"Вы":__mxName(__mx.contacts[fm.sender])}
     o.fwd_from={_:"messageFwdHeader",pFlags:{},from_name:name||L.chatName||"Неизвестно",date:Math.floor((fm.time||m.time||Date.now())/1e3)}}
   else if(t==="REPLY"){
-    var rid=L.messageId!=null?L.messageId:fm.id,tg=rid!=null?__mx.tgIdOf[String(rid)]:null;
+    var rid=L.messageId!=null?L.messageId:fm.id,sourceKey=L.chatId!=null?__mx.chatKey[L.chatId]:key,tg=rid!=null?__mx.tgIdOf[(sourceKey||key)+"|"+String(rid)]:null;
     if(tg!=null)o.reply_to={_:"messageReplyHeader",pFlags:{},reply_to_msg_id:tg}}}
 var __mxAddMsgs0=__mxAddMsgs;
 function __mxUnwrapFwd(m){
@@ -228,7 +228,7 @@ async function __mxSendMedia(e){
       if(!res.ok||j.error)throw new Error(j.error||("HTTP "+res.status));
       var at=isPhoto?{_type:"PHOTO",photoToken:j.photoToken}:{_type:"FILE",token:j.token};
       var p=await __mxCall(64,{chatId:cid,message:{text:cap,cid:Date.now(),attaches:[at]},notify:!0}),mm=p&&(p.message||p),mid=mm&&mm.id;
-      if(mid!=null){__mx.seen[key][String(mid)]=1;o.__mxid=String(mid);__mx.tgIdOf[String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid);rec.msgId=String(mid);rec.kind="LOCAL"}
+      if(mid!=null){__mx.seen[key][String(mid)]=1;o.__mxid=String(mid);__mx.tgIdOf[key+"|"+String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid);rec.msgId=String(mid);rec.kind="LOCAL"}
       var l=__mx.sentOut[key],i=l?l.findIndex(function(s){return s.o===o}):-1;if(i>=0)l.splice(i,1)
     }catch(er){__mxLog("send media failed",er)}})();
   return{_:"updates",updates:[{_:"updateMessageID",id:o.id,random_id:e.random_id},{_:"updateNewMessage",message:o,pts:++__NC__,pts_count:1}],users:[],chats:[],date:date,seq:0}}
@@ -394,7 +394,7 @@ async function __mxSendSticker(e,key,cid,im){
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:"",o:o});
   (async function(){
     try{var p=await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"STICKER",stickerId:Number(rec.stickerId)}]},notify:!0}),mm=p&&(p.message||p),mid=mm&&mm.id;
-      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
+      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[key+"|"+String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
     }catch(er){__mxLog("send sticker failed",er)}
     var l=__mx.sentOut[key],i=l?l.findIndex(function(x){return x.o===o}):-1;if(i>=0)l.splice(i,1)})();
   return{_:"updates",updates:[{_:"updateMessageID",id:o.id,random_id:e.random_id},{_:"updateNewMessage",message:o,pts:++__NC__,pts_count:1}],users:[],chats:[],date:date,seq:0}}
