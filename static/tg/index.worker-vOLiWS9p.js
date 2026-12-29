@@ -760,7 +760,7 @@ async function __mxSendSticker(e,key,cid,im){
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:"",o:o});
   (async function(){
     try{var p=await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"STICKER",stickerId:Number(rec.stickerId)}]},notify:!0}),mm=p&&(p.message||p),mid=mm&&mm.id;
-      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
+      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[key+"|"+String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
     }catch(er){__mxLog("send sticker failed",er)}
     var l=__mx.sentOut[key],i=l?l.findIndex(function(x){return x.o===o}):-1;if(i>=0)l.splice(i,1)})();
   return{_:"updates",updates:[{_:"updateMessageID",id:o.id,random_id:e.random_id},{_:"updateNewMessage",message:o,pts:++nc,pts_count:1}],users:[],chats:[],date:date,seq:0}}
@@ -1079,7 +1079,7 @@ function __mxDeletePush(pl){
   var cid=pl.chatId!=null?pl.chatId:(pl.chat&&pl.chat.id),key=cid!=null?__mx.chatKey[cid]:null;if(!key)return;
   var ids=(pl.messageIds||(pl.messageId!=null?[pl.messageId]:[])).map(String);if(!ids.length)return;
   var cs=String(cid),set=__mx.del[cs]||(__mx.del[cs]={}),ups=[];ids.forEach(function(i){set[i]=1});__mxDelSave();
-  ids.forEach(function(mid){var tg=__mx.tgIdOf[mid];if(tg==null)return;var o=(fc[key]||[]).filter(function(x){return x.id===tg})[0];if(o&&__mxDelMark(o))ups.push(o)});
+  ids.forEach(function(mid){var tg=__mx.tgIdOf[key+"|"+mid];if(tg==null)return;var o=(fc[key]||[]).filter(function(x){return x.id===tg})[0];if(o&&__mxDelMark(o))ups.push(o)});
   ups.forEach(function(o){xc({_:"updateEditMessage",message:o,pts:++nc,pts_count:1})});
   __mxLog("deleted: чат",cid,"сообщений",ids.length,"помечено",ups.length);
   __mxDelKeep(cid,ids).catch(function(e){__mxLog("deleted keep failed",e&&e.message||e)})}
