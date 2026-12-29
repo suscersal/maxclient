@@ -1777,7 +1777,7 @@ async function __mxHistBg(t,cid,cached){
       cached.forEach(function(m){var id=String(m.id);
         if(fids[id]||delSet[id])return;
         if(!full&&(m.time||0)<oldest)return;   /* старше свежего окна — судить нельзя */
-        var tg=__mx.tgIdOf[key+"|"+id];if(tg!=null)delIds.push(tg)});
+        var tg=__mx.tgIdOf[t+"|"+id];if(tg!=null)delIds.push(tg)});
       if(delIds.length)jd[t]=(jd[t]||[]).filter(function(o){return delIds.indexOf(o.id)<0})}
     if(delIds.length)Vd({_:"updateDeleteMessages",messages:delIds,pts:++xd,pts_count:delIds.length});
     var made=__mxAddMsgs(t,fresh);
