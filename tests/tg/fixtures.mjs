@@ -13,7 +13,7 @@ const m = (id, sender, minutes, text, extra = {}) => ({ id: String(id), sender, 
 export function makeWorld() {
   const chats = {
     3001: { id: 3001, type: 'DIALOG', participants: { [SELF]: 0, [ALICE]: 0 }, messages: [m(900001, ALICE, 1, 'Привет'), m(900002, SELF, 2, 'Здравствуй'), m(900003, ALICE, 3, 'Как дела?')] },
-    3002: { id: 3002, type: 'DIALOG', participants: { [SELF]: 0, [BOB]: 0 }, messages: [m(910001, BOB, 1, 'Здорово')] },
+    3002: { id: 3002, type: 'DIALOG', participants: { [SELF]: 0, [BOB]: 0 }, messages: [m(900001, BOB, 1, 'Здорово')] },
     '-4001': { id: -4001, type: 'CHAT', title: 'Группа друзей', participants: { [SELF]: 0, [ALICE]: 0, [BOB]: 0 }, messages: [m(920001, ALICE, 1, 'Всем привет'), m(920002, BOB, 2, 'Привет!')] },
     '-4002': { id: -4002, type: 'CHAT', title: 'Семья', participants: { [SELF]: 0, [BOB]: 0 }, messages: [m(930001, BOB, 1, 'Ужин в 7')] },
     '-5001': { id: -5001, type: 'CHANNEL', title: 'Новости', participants: {}, owner: 777, adminParticipants: {}, messages: [m(940001, 0, 1, 'Пост 1'), m(940002, 0, 2, 'Пост 2')] },
