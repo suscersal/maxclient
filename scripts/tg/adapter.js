@@ -95,8 +95,19 @@ function __mxSync(){
 function __mxLoad(key,offsetId){
   var cid=__mx.keyChat[key];if(cid==null)return Promise.resolve();
   if(!__mx.loaded[key]){
-    return __mxCall(49,{chatId:cid,from:Date.now()+864e5,forward:0,backward:50,getMessages:true}).then(function(p){
-      __mx.loaded[key]=1;__mxAddMsgs(key,p.messages||[])}).catch(function(e){__mxLog("history failed",e)})}
+    // Сначала восстанавливаем локально сохранённую историю, чтобы при открытии
+    // чата не оставалось только lastMessage из chatsSync.
+    __mx.loaded[key]=1;
+    return fetch("/api/messages-cache?chatId="+encodeURIComponent(String(cid))+__mxAccQ,{cache:"no-store"})
+      .then(function(r){return r.ok?r.json():null})
+      .then(function(c){
+        var saved=c&&c.success&&c.data&&Array.isArray(c.data.messages)?c.data.messages:[];
+        if(saved.length)__mxAddMsgs(key,saved);
+        return __mxCall(49,{chatId:cid,from:Date.now()+864e5,forward:0,backward:50,getMessages:true});
+      }).then(function(p){
+        if(p)__mxAddMsgs(key,p.messages||[]);
+      }).catch(function(e){__mxLog("history/cache load failed",e)});
+  }
   var arr=__FC__[key]||[];
   if(offsetId&&arr.length&&arr[0].id>=offsetId&&__mx.lim[key]&&!__mx.done[key]){
     return __mxCall(49,{chatId:cid,from:__mx.lim[key].min-1,forward:0,backward:50,getMessages:true}).then(function(p){
