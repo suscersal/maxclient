@@ -394,7 +394,7 @@ async function __mxSendSticker(e,key,cid,im){
   (__mx.sentOut[key]||(__mx.sentOut[key]=[])).push({text:"",o:o});
   (async function(){
     try{var p=await __mxCall(64,{chatId:cid,message:{text:"",cid:Date.now(),attaches:[{_type:"STICKER",stickerId:Number(rec.stickerId)}]},notify:!0}),mm=p&&(p.message||p),mid=mm&&mm.id;
-      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
+      if(mid!=null){(__mx.seen[key]||(__mx.seen[key]={}))[String(mid)]=1;__mx.tgIdOf[key+"|"+String(mid)]=o.id;__mx.maxIdOf[o.id]=String(mid)}
     }catch(er){__mxLog("send sticker failed",er)}
     var l=__mx.sentOut[key],i=l?l.findIndex(function(x){return x.o===o}):-1;if(i>=0)l.splice(i,1)})();
   return{_:"updates",updates:[{_:"updateMessageID",id:o.id,random_id:e.random_id},{_:"updateNewMessage",message:o,pts:++__NC__,pts_count:1}],users:[],chats:[],date:date,seq:0}}
