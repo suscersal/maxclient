@@ -1846,5 +1846,4 @@
 "ChatTips.Chats.Empty": "Пока ничего нет.",
 "ChatTips.Title": "Советы",
 "ChatTips.PreviousTip": "Предыдущий совет",
-"ChatTips.NextTip": "Следующий совет"
-}
+"ChatTips.NextTip": "Следующий совет","Date.Today":"Сегодня","Date.JustNow":"только что","Date.CopyDate":"Скопировать дату","Date.DateCopied":"Дата скопирована","Chat.Date.ScheduledFor":"Запланировано на %@","Chat.Date.ScheduledForToday":"Запланировано на сегодня","ScheduleSend":"Отправить сейчас","ScheduleEditTime":"Перенести","ScheduledMessage":"Запланировать сообщение","Schedule.SendToday":"Отправить сегодня в %@","Schedule.SendDate":"Отправить %@ в %@","Schedule.SendWhenOnline":"Отправить, когда будет в сети","ScheduledUntilOnline":"Запланировано до появления в сети"}

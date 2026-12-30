@@ -167,8 +167,8 @@
     '.mxu-logo{width:84px;height:84px;border-radius:24px;background:linear-gradient(135deg,var(--primary-color,#8774e1),#4ea4f6);display:grid;place-items:center;color:#fff;font-size:40px;font-weight:700}',
     '.mxu-spin{width:30px;height:30px;border-radius:50%;border:3px solid rgba(128,128,128,.3);border-top-color:var(--primary-color,#8774e1);animation:mxu-r .8s linear infinite;margin:60px auto}',
     '@keyframes mxu-r{to{transform:rotate(360deg)}}',
-    '.mxu-toast{position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);opacity:0;background:rgba(40,40,44,.96);color:#fff;border-radius:14px;padding:12px 18px;font-size:15px;z-index:2147483100;transition:.2s;max-width:86vw;text-align:center}',
-    '.mxu-toast.on{opacity:1;transform:translate(-50%,0)}',
+    '.mxu-toast{pointer-events:none;position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);opacity:0;background:rgba(40,40,44,.96);color:#fff;border-radius:14px;padding:12px 18px;font-size:15px;z-index:2147483100;transition:.2s;max-width:86vw;text-align:center}',
+    '.mxu-toast.on{pointer-events:auto;opacity:1;transform:translate(-50%,0)}',
     '.mxu-retry:not(.on){pointer-events:none}',
     '.mxu-snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147482000}',
     '.mxu-pc{position:fixed;inset:0;z-index:2147483600;background:var(--background-color,#0b0b0d);color:var(--primary-text-color,#fff);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}',
@@ -342,6 +342,38 @@
     if (sent) { try { ownBack(); return; } catch (e) { } }
     layers.pop(); L.close(); syncSent();
   }
+  /* Кнопки Web K на сенсорных экранах слушают mousedown, а не click: el.click() там ничего не делает */
+  function press(el) { if ('ontouchstart' in window) el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); else el.click(); }
+  /* Свайп вправо = назад: наш экран → вкладка настроек / правая панель → открытый чат.
+     На iOS не включаем: там у Web K свой свайп, иначе «назад» сработало бы дважды. */
+  (function () {
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) return;
+    var st = null;
+    function scrolled(el) { for (; el && el !== document.body; el = el.parentElement) if (el.scrollLeft > 0 && el.scrollWidth > el.clientWidth) return true; return false; }
+    function shown(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.right > 0 && r.left < innerWidth && getComputedStyle(el).visibility !== 'hidden'; }
+    function goBack() {
+      if (layers.length) return back();
+      var cl = document.body.classList, sel = null;
+      if (cl.contains('is-right-column-shown')) sel = '#column-right .sidebar-slider-item.active .sidebar-close-button';
+      else if (cl.contains('is-left-column-shown')) sel = '#column-left .sidebar-slider-item.active:not(.item-main) .sidebar-close-button';
+      else if (innerWidth < 900) return history.back();   /* открыт чат */
+      var b = sel && [].slice.call(document.querySelectorAll(sel)).filter(shown)[0];
+      if (b) b.click();
+    }
+    document.addEventListener('touchstart', function (e) {
+      st = null;
+      var t = e.target;
+      if (e.touches.length !== 1 || !t.closest || t.closest('input, textarea, [contenteditable="true"], canvas, .media-viewer-whole, #stories-viewer, .stories-viewer, .popup, .btn-menu, .menu-horizontal-div')) return;
+      if (document.querySelector('.popup.active, .btn-menu.active, .media-viewer-whole, .chat-input.is-selecting') || scrolled(t)) return;
+      st = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    }, { capture: true, passive: true });
+    document.addEventListener('touchend', function (e) {
+      var a = st; st = null; if (!a) return;
+      var dx = e.changedTouches[0].clientX - a.x, dy = Math.abs(e.changedTouches[0].clientY - a.y);
+      if (dx > 90 && dy < dx / 2 && Date.now() - a.t < 600) goBack();
+    }, { capture: true, passive: true });
+    document.addEventListener('touchcancel', function () { st = null; }, { capture: true, passive: true });
+  })();
   /* закрыть все экраны MAX (например, перед переходом в чат); cb вызовется, когда история приведена в порядок */
   function closeAll(cb) {
     var ps = pages.slice(); pages.length = 0; ps.forEach(function (p) { p.el.remove(); });
@@ -510,15 +542,6 @@
       pg.body.appendChild(sec('Аккаунт'));
       p.self = true; pg.body.appendChild(infoCard(p));
       if (p.desc) { pg.body.appendChild(sec('О себе')); pg.body.appendChild(card(h('div', { class: 'mxu-row' }, h('div', { class: 'mxu-grow' }, h('div', { class: 'mxu-t', style: 'font-weight:400;font-size:17px;white-space:pre-wrap' }, p.desc))))); }
-      pg.body.appendChild(sec('MAX'));
-      var th0 = THEMES.filter(function (x) { return x.id === getTheme(); })[0] || THEMES[0];
-      pg.body.appendChild(card(
-        row({ icon: 'image', title: 'Тема оформления', value: th0.name, chev: 1, onclick: function () { open('themes'); } }),
-        row({ icon: 'bell', title: 'Уведомления', chev: 1, onclick: function () { open('notifications'); } }),
-        row({ icon: 'device', title: 'Устройства', sub: 'Сеансы аккаунта, выход на других', chev: 1, onclick: function () { open('sessions'); } }),
-        row({ icon: 'shield', title: 'Данные и безопасность', sub: 'Память, скам-проверка', chev: 1, onclick: function () { open('data'); } }),
-        row({ icon: 'info', title: 'Ещё', sub: 'Сервисы MAX, приглашения, отладка, о приложении', chev: 1, onclick: function () { open('more'); } })
-      ));
     }, function (e) { pg.body.innerHTML = ''; pg.body.appendChild(hero({ title: 'Профиль' })); pg.body.appendChild(errBox(e)); });
   };
 
@@ -837,6 +860,11 @@
       row({ icon: 'link', title: 'Репозиторий на GitHub', chev: 1, onclick: ext('https://github.com/suscersal/maxclient') }),
       row({ icon: 'refresh', title: 'Проверить обновления', sub: 'Releases на GitHub', chev: 1, onclick: ext('https://github.com/suscersal/maxclient/releases/latest') })
     ));
+    var dbg = false; try { dbg = localStorage.getItem('maxclient_tg_debug') === '1'; } catch (e) { }
+    pg.body.appendChild(card(row({ icon: 'gear', title: 'Debug-консоль', sub: 'Кнопка 🐞 поверх интерфейса', toggle: { on: dbg, onchange: function (v) {
+      try { localStorage.setItem('maxclient_tg_debug', v ? '1' : '0'); } catch (e) { toast('Не удалось сохранить'); return; }
+      location.reload();
+    } } })));
     var b = ''; try { b = localStorage.getItem('mx_tg_build') || ''; } catch (e) { }
     if (b) pg.body.appendChild(hint('Сборка интерфейса /tg/: ' + b));
   };
@@ -1260,7 +1288,12 @@
   };
 
   S.more = function () {
-    var pg = page({ title: 'Ещё' });
+    var pg = page({ title: 'Дополнительно' });
+    pg.body.appendChild(card(
+      row({ icon: 'image', title: 'Тема оформления', chev: 1, onclick: function () { open('themes'); } }),
+      row({ icon: 'device', title: 'Устройства', sub: 'Сеансы аккаунта, выход на других', chev: 1, onclick: function () { open('sessions'); } }),
+      row({ icon: 'shield', title: 'Данные и безопасность', sub: 'Память, скам-проверка', chev: 1, onclick: function () { open('data'); } })
+    ));
     pg.body.appendChild(sec('Сервисы MAX'));
     pg.body.appendChild(card(
       row({ icon: 'info', title: 'Сферум', sub: 'Школьная платформа MAX', chev: 1, onclick: function () { openEntryApp('sferum', 'Сферум'); } }),
@@ -1559,20 +1592,10 @@
     var items = [].slice.call(menu.querySelectorAll('.btn-menu-item'));
     if (!items.length) return;
     var names = items.map(txt).join('|');
-    if (/(^|\|)(Избранное|Saved Messages)(\||$)/.test(names)) {
-      menu.setAttribute('data-mxu-done', '1');
-      var fav = items.filter(function (el) { return /^(Избранное|Saved Messages)$/.test(txt(el)); })[0];
-      fav.parentNode.insertBefore(cloneItem(fav, 'Профиль', function () { open('profile'); }), fav);
-      items.filter(function (el) { return /^(Настройки|Settings)$/.test(txt(el)); }).forEach(function (el) { setLabel(el, 'Настройки чатов'); });
-    } else if (/(Выбрать сообщения|Select Messages|Очистить историю|Clear History|Удалить чат|Delete Chat|Покинуть|Leave|Заблокировать|Block)/i.test(names) && /(Поиск|Search)/i.test(names)) {
+    if (/(Выбрать сообщения|Select Messages|Очистить историю|Clear History|Удалить чат|Delete Chat|Покинуть|Leave|Заблокировать|Block)/i.test(names) && /(Поиск|Search)/i.test(names)) {
       menu.setAttribute('data-mxu-done', '1');
       var last = items[items.length - 1];
       var ref = items[Math.max(0, items.length - 1)];
-      last.parentNode.insertBefore(cloneItem(last, 'Info (MAX)', function () {
-        var pid = currentPeer();
-        if (pid == null) return toast('Не удалось определить чат');
-        open('contact', pid < 0 ? { id: Math.abs(pid), group: true } : { id: pid });
-      }), ref);
       var gi = cloneItem(last, 'Призрак (не читать)', toggleGhost);
       last.parentNode.insertBefore(gi, ref);
       labelGhost(gi);
@@ -1670,16 +1693,16 @@
           try { console.warn('[mxn] кнопка меню Web K не найдена; кандидаты: ' + [].slice.call(document.querySelectorAll('#column-left button, #column-left [class*="menu"]')).slice(0, 12).map(function (x) { return x.tagName.toLowerCase() + '.' + String(x.className).replace(/\s+/g, '.').slice(0, 60); }).join(' | ')); } catch (e) { }
           return Promise.resolve(false);
         }
-        t.click();
+        press(t);
         var n = 0;
         return (function poll() {
           return sleep(120).then(function () {
             var it = find();
-            if (it) { it.click(); return true; }
+            if (it) { press(it); return true; }
             if (n++ < 12) return poll();
             mnInfo = 'в меню: ' + [].slice.call(document.querySelectorAll('.btn-menu .btn-menu-item')).filter(visible).map(txt).filter(Boolean).slice(0, 12).join(', ');
             try { console.warn('[mxn] пункт меню не найден; ' + mnInfo); } catch (e) { }
-            t.click();   /* закрыть меню и попробовать всё заново */
+            press(t);   /* закрыть меню и попробовать всё заново */
             return tries++ < 2 ? sleep(300).then(attempt) : false;
           });
         })();
@@ -1687,7 +1710,6 @@
       return attempt();
     }
     function go(id) {
-      if (id === 'profile') { set('profile'); open('profile'); return; }
       toRoot().then(function () {
         set(id);
         if (id === 'contacts') menuClick(/контакт|contacts/i).then(function (ok) { if (!ok) toast(('Не удалось открыть «Контакты» (' + (mnInfo || '?') + ')').slice(0, 160)); });
@@ -1700,7 +1722,7 @@
       btns[id] = b; return b;
     }
     bar = h('div', { class: 'mxn', role: 'navigation' },
-      mk('chats', 'Чаты', 'chat'), mk('contacts', 'Контакты', 'user'), mk('profile', 'Профиль', 'idcard'));
+      mk('chats', 'Чаты', 'chat'), mk('contacts', 'Контакты', 'user'), mk('settings', 'Настройки', 'gear'));
     set('chats');
     function mount() { if (document.body) document.body.appendChild(bar); else document.addEventListener('DOMContentLoaded', mount); }
     mount();
@@ -1712,8 +1734,14 @@
       document.body.classList.toggle('mx-fs', !!document.querySelector('#stories-viewer > *, .stories-viewer, .media-viewer-whole'));
     }
     new MutationObserver(function () { if (!fsPend) { fsPend = true; requestAnimationFrame(syncFs); } }).observe(document.documentElement, { childList: true, subtree: true });
-    /* закрыли экран MAX / вернулись на список — подсветка «Чаты» */
-    new MutationObserver(function () { if (cur === 'profile' && !document.querySelector('.mxu-root')) set('chats'); }).observe(document.documentElement, { childList: true, subtree: true });
+    /* ушли из настроек (стрелкой, свайпом, «Назад») — подсветка «Чаты» */
+    var inSettings = false;   /* пока вкладка открывается, подсветку не сбрасываем */
+    new MutationObserver(function () {
+      var open_ = !!document.querySelector('.mxu-root, #column-left .sidebar-slider-item.active:not(.item-main)');
+      if (cur === 'settings' && inSettings && !open_) set('chats');
+      inSettings = cur === 'settings' && open_;
+    })
+      .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   })();
 
   /* Android-оболочка: Web K сохраняет файл как <a download href="blob:…">, а WebView отдаёт такие ссылки в DownloadManager, и тот падает

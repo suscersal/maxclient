@@ -696,7 +696,9 @@ try { if (window.navigation && navigation.addEventListener) navigation.addEventL
             } catch (e) { }
             box.appendChild(handle);
             document.body.appendChild(box);
-            document.body.appendChild(toggle);
+            /* кнопка консоли скрыта, пока не включена в «Настройки → Ещё» — иначе закрывает меню в шапке */
+            var dbg = false; try { dbg = localStorage.getItem('maxclient_tg_debug') === '1'; } catch (e) { }
+            if (dbg) document.body.appendChild(toggle);
             document.body.appendChild(btnTop);
             document.body.appendChild(btnBottom);
             document.body.appendChild(btnCopy);

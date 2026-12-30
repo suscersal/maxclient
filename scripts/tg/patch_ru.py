@@ -22,7 +22,7 @@ for p in glob.glob(os.path.join(TG, 'lang-*.js')):
 for p in glob.glob(os.path.join(TG, '*.js')):
     s = open(p, encoding='utf8').read(); o = s
     if 'langPackCode:`en`' in s: s = s.replace('langPackCode:`en`', 'langPackCode:`ru`')
-    s = s.replace('langPackLocalVersion:2,', 'langPackLocalVersion:3,')
+    s = re.sub(r'langPackLocalVersion:[23],', 'langPackLocalVersion:4,', s)
     if s != o: open(p, 'w', encoding='utf8').write(s); print('const', os.path.basename(p))
 p = os.path.join(TG, 'index.html'); s = open(p, encoding='utf8').read()
 s = re.sub(r'<html lang="[^"]*"', '<html lang="ru"', s, 1); open(p, 'w', encoding='utf8').write(s)
