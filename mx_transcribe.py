@@ -886,124 +886,54 @@ def _run_transcribe_yandex(audio_bytes: bytes, content_type: str, cfg: dict) -> 
     return (parsed.get("result") or "").strip()
 
 
-def _run_transcribe_groq(audio_bytes: bytes, content_type: str, cfg: dict) -> str:
-    """Отправляет аудио в Groq API (OpenAI-совместимый эндпоинт,
-    whisper-large-v3-turbo на серверах Groq). ВНИМАНИЕ: сторонний облачный
-    сервис — аудио уходит на api.groq.com, а не остаётся на устройстве.
-    Быстрее и точнее on-device Whisper на слабом телефоне, есть бесплатный
-    тариф — но лимиты всё равно есть, и это не твой сервер."""
-    api_key = cfg.get("groqApiKey")
-    if not api_key:
-        raise RuntimeError(
-            "Не задан TRANSCRIBE_GROQ_API_KEY / groqApiKey — нужен бесплатный API-ключ с console.groq.com"
-        )
-
-    boundary = uuid.uuid4().hex
-    ext = (
-        "ogg"
-        if "ogg" in (content_type or "")
-        else "webm"
-        if "webm" in (content_type or "")
-        else "wav"
-        if "wav" in (content_type or "")
-        else "bin"
-    )
-
-    def _field(name, value):
-        return (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode(
-            "utf-8"
-        )
-
-    body = b""
-    body += _field("model", TRANSCRIBE_GROQ_MODEL)
-    if cfg.get("language"):
-        body += _field("language", cfg["language"])
-    body += (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-        f'filename="voice.{ext}"\r\nContent-Type: {content_type or "audio/ogg"}\r\n\r\n'
-    ).encode("utf-8")
-    body += audio_bytes
-    body += f"\r\n--{boundary}--\r\n".encode("utf-8")
-
-    req = urllib.request.Request(
-        TRANSCRIBE_GROQ_URL,
-        data=body,
-        headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Authorization": f"Bearer {api_key}",
-        },
-        method="POST",
-    )
-    logger.info(
-        "[transcribe][groq] отправка аудио на api.groq.com "
-        "(сторонний сервис — не локальный/пользовательский сервер)"
-    )
-    with urllib.request.urlopen(req, timeout=TRANSCRIBE_TIMEOUT) as resp:
-        raw = resp.read().decode("utf-8")
-    parsed = json.loads(raw)
-    if parsed.get("error"):
-        raise RuntimeError(f"Groq API: {parsed['error']}")
-    return (parsed.get("text") or "").strip()
-
-
-def _run_transcribe(audio_bytes: bytes, content_type: str) -> str:
-    """Отправляет аудио либо на локальный/свой Whisper-совместимый сервер
-    (provider="custom", OpenAI /v1/audio/transcriptions, multipart/form-data),
-    либо в облако Yandex SpeechKit (provider="yandex"), либо в Groq API
-    (provider="groq") — оба последних сторонние сервисы, см.
-    _run_transcribe_yandex / _run_transcribe_groq. Возвращает текст
-    расшифровки. Бросает исключение при ошибке — вызывающий код сам решает,
-    как её показать пользователю."""
-    cfg = _get_transcribe_settings()
-
+def _run_transcribe(audio_bytes: bytes, content_type: str, cfg: dict) -> str:
     if cfg.get("provider") == "yandex":
         return _run_transcribe_yandex(audio_bytes, content_type, cfg)
-    if cfg.get("provider") == "groq":
-        return _run_transcribe_groq(audio_bytes, content_type, cfg)
 
     boundary = uuid.uuid4().hex
-    ext = (
-        "ogg"
-        if "ogg" in (content_type or "")
-        else "webm"
-        if "webm" in (content_type or "")
-        else "wav"
-        if "wav" in (content_type or "")
-        else "bin"
-    )
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    groq = cfg.get("provider") == "groq"
+    if groq:
+        api_key = cfg.get("groqApiKey")
+        if not api_key:
+            raise RuntimeError(
+                "Не задан TRANSCRIBE_GROQ_API_KEY / groqApiKey — нужен бесплатный API-ключ с console.groq.com"
+            )
+        url, model = TRANSCRIBE_GROQ_URL, TRANSCRIBE_GROQ_MODEL
+        headers["Authorization"] = f"Bearer {api_key}"
+        logger.info("[transcribe][groq] отправка аудио в сторонний сервис api.groq.com")
+    else:
+        url, model = cfg["url"], cfg["model"]
+
+    mime = content_type or "audio/ogg"
+    ext = next((name for name in ("ogg", "webm", "wav") if name in (content_type or "")), "bin")
 
     def _field(name, value):
         return (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode(
             "utf-8"
         )
 
-    body = b""
-    body += _field("model", cfg["model"])
+    body = _field("model", model)
     if cfg.get("language"):
         body += _field("language", cfg["language"])
     body += (
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-        f'filename="voice.{ext}"\r\nContent-Type: {content_type or "audio/ogg"}\r\n\r\n'
+        f'filename="voice.{ext}"\r\nContent-Type: {mime}\r\n\r\n'
     ).encode("utf-8")
-    body += audio_bytes
-    body += f"\r\n--{boundary}--\r\n".encode("utf-8")
-
-    req = urllib.request.Request(
-        cfg["url"],
-        data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        method="POST",
-    )
+    body = b"".join((body, audio_bytes, f"\r\n--{boundary}--\r\n".encode()))
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=TRANSCRIBE_TIMEOUT) as resp:
         raw = resp.read().decode("utf-8")
     try:
         parsed = json.loads(raw)
-        # OpenAI-совместимый ответ: {"text": "..."}
-        return (parsed.get("text") or "").strip()
     except json.JSONDecodeError:
-        # Некоторые серверы (напр. whisper.cpp --output-txt) отдают чистый
-        # текст без JSON-обёртки — на этот случай тоже подстрахуемся.
+        if groq:
+            raise
+        # Некоторые серверы whisper.cpp возвращают обычный текст.
         return raw.strip()
+    if groq and parsed.get("error"):
+        raise RuntimeError(f"Groq API: {parsed['error']}")
+    return (parsed.get("text") or "").strip()
 
 
 # --- TinyASR (распознавание на устройстве, WASM в браузере) -------------------
@@ -1383,7 +1313,7 @@ def register_transcription(app, fetch_once, android_available, java_diagnostics)
         _has_external = bool(cfg.get("url")) or cfg.get("provider") in ("yandex", "groq")
         if not text and _has_external:
             try:
-                text = _run_transcribe(audio_bytes, content_type)
+                text = _run_transcribe(audio_bytes, content_type, cfg)
             except Exception as e:
                 logger.warning(f"[transcribe] fallback server failed: {e}")
                 if ondevice_error is not None:

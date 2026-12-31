@@ -1,51 +1,60 @@
-// --- Расшифровка голосовых сообщений ---
-// Основной путь — штатная серверная функция самого MAX (opcode 202,
-// /api/transcribe/max-native): работает от своей же авторизованной
-// сессии, ничего стороннего не задействует, ключей/своего сервера не
-// требует. Если audioId недоступен (старый чат) или max-native не
-// сработал — fallback на внешний провайдер (custom/yandex/groq),
-// настроенный в openTranscribeSettings, через /api/transcribe.
-async function transcribeViaMaxNative(chatId, messageId, audioId) {
-    // ВАЖНО: messageId у MAX — 18-значное число (например
-    // 117026493368903871), что больше Number.MAX_SAFE_INTEGER
-    // (9007199254740991). Number(messageId) молча теряет точность
-    // (последняя цифра меняется), из-за чего сервер получает чуть
-    // другой messageId и не находит нужное медиа (отсюда странные
-    // ответы вида "видео заблокировано или удалено" — это ошибка
-    // по СЛУЧАЙНОМУ другому сообщению/медиа). Поэтому messageId
-    // отправляем строкой как есть, без Number(); bridge.py разбирает
-    // строку через int() на своей стороне (в Python это безопасно).
+async function transcribeViaMaxNative(chatId, messageId, mediaId) {
+    // MAX использует идентификаторы сообщений длиннее Number.MAX_SAFE_INTEGER.
     const resp = await fetch('/api/transcribe/max-native', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chatId: Number(chatId), messageId: String(messageId), mediaId: audioId }),
+        body: JSON.stringify({ chatId: Number(chatId), messageId: String(messageId), mediaId }),
     });
     const data = await resp.json();
     if (!resp.ok || data.error) throw new Error(data.error || 'HTTP ' + resp.status);
     return data.text;
 }
 
-// Сначала распознаём на устройстве (TinyASR). false — не вышло, дальше путь через сервер MAX.
-async function transcribeLocally(uid, getUrl) {
+async function transcribeMessage(uid, messageId, chatId, mediaId, getUrl, description) {
     const box = document.getElementById(uid + '_transcript');
     const btn = document.getElementById(uid + '_t_btn');
-    if (!box || !window.mxAsr) return false;
+    if (!box || btn?.disabled) return;
     if (btn) {
         btn.disabled = true;
         btn.textContent = '…';
     }
-    showTranscriptBox(box);
-    box.style.color = '#888';
-    box.textContent = 'Распознаю на устройстве… (в первый раз скачивается модель, ~33 МБ)';
+    function display(text) {
+        box.style.color = text.trim() ? '' : '#888';
+        box.textContent = text.trim() ? text : '(пусто — речь не распознана)';
+    }
     try {
-        const text = await window.mxAsr.transcribe(await getUrl());
-        box.style.color = text ? '' : '#888';
-        box.textContent = text || '(пусто — речь не распознана)';
-        return true;
-    } catch (e) {
-        console.warn('[transcribe][tinyasr] не удалось:', e.message);
-        box.textContent = '⚠️ Локально распознать не удалось: ' + e.message;
-        return false;
+        if (window.mxAsr && getUrl) {
+            showTranscriptBox(box);
+            box.style.color = '#888';
+            box.textContent = 'Распознаю на устройстве… (в первый раз скачивается модель, ~33 МБ)';
+            try {
+                display(await window.mxAsr.transcribe(await getUrl()));
+                return;
+            } catch (error) {
+                box.textContent = '⚠️ Локально распознать не удалось: ' + error.message;
+            }
+        }
+        if (mediaId == null) throw new Error('Для этого сообщения расшифровка недоступна');
+        if (!window.confirm(description + ' будет отправлено на сервер MAX для расшифровки. Продолжить?'))
+            return;
+        showTranscriptBox(box);
+        box.style.color = '#888';
+        box.textContent = 'Распознаю…';
+        // status=0 означает, что MAX ещё обрабатывает запрос.
+        for (let attempt = 1; attempt <= 5; attempt++) {
+            try {
+                display(await transcribeViaMaxNative(chatId, messageId, mediaId));
+                return;
+            } catch (error) {
+                if (!/status=0/.test(error.message)) throw error;
+                if (attempt === 5) throw new Error('Сервер MAX не ответил — попробуйте ещё раз позже');
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+        }
+    } catch (error) {
+        showTranscriptBox(box);
+        box.style.color = '#c00';
+        box.textContent = '⚠️ ' + (error.message || 'Ошибка распознавания');
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -54,91 +63,15 @@ async function transcribeLocally(uid, getUrl) {
     }
 }
 
-async function transcribeVoiceMessage(uid, messageId, chatId, audioId, rawUrl, force) {
-    console.debug('[transcribe] старт распознавания (нажата кнопка 📝):', {
+function transcribeVoiceMessage(uid, messageId, chatId, audioId, rawUrl) {
+    return transcribeMessage(
         uid,
         messageId,
         chatId,
         audioId,
-        force: !!force,
-    });
-
-    if (rawUrl && (await transcribeLocally(uid, () => '/video?url=' + encodeURIComponent(rawUrl)))) return;
-
-    // Запасной путь не локальный: запрос (opcode 202) уходит
-    // на сервер MAX от своей же авторизованной сессии — внешних
-    // провайдеров/своих серверов в этом клиенте больше нет (как и в
-    // Komet — там тоже только штатный путь, см.
-    // lib/backend/modules/messages.dart:requestTranscription).
-    const confirmed = window.confirm(
-        'Аудио этого голосового сообщения будет отправлено на сервер ' +
-            'для расшифровки (это не полностью локальная обработка). Продолжить?'
+        rawUrl && (() => '/video?url=' + encodeURIComponent(rawUrl)),
+        'Аудио этого голосового сообщения'
     );
-    if (!confirmed) {
-        console.debug('[transcribe] отменено пользователем (диалог подтверждения)');
-        return;
-    }
-
-    const btn = document.getElementById(uid + '_t_btn');
-    const box = document.getElementById(uid + '_transcript');
-    if (!box) {
-        console.error('[transcribe] не найден элемент #' + uid + '_transcript — распознавание отменено');
-        return;
-    }
-    if (audioId == null) {
-        box.style.color = '#c00';
-        showTranscriptBox(box);
-        box.textContent = '⚠️ Нет audioId — расшифровка недоступна для этого сообщения';
-        return;
-    }
-
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = '…';
-    }
-    showTranscriptBox(box);
-    box.style.color = '#888';
-    box.textContent = 'Распознаю…';
-
-    // Сервер MAX иногда отвечает status=0 ("ещё обрабатывается") —
-    // в этом случае недолго поллим сам эндпоинт.
-    const MAX_NATIVE_ATTEMPTS = 5;
-    const MAX_NATIVE_POLL_MS = 2000;
-    for (let attempt = 0; attempt < MAX_NATIVE_ATTEMPTS; attempt++) {
-        try {
-            const text = await transcribeViaMaxNative(chatId, messageId, audioId);
-            console.debug('[transcribe][max-native] успех:', text);
-            box.style.color = text.trim() ? '' : '#888';
-            box.textContent = text.trim() ? text : '(пусто — речь не распознана)';
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '📝';
-            }
-            return;
-        } catch (e) {
-            const stillProcessing = /status=0/.test(e.message || '');
-            console.warn(
-                `[transcribe][max-native] попытка ${attempt + 1}/${MAX_NATIVE_ATTEMPTS} не удалась:`,
-                e.message
-            );
-            if (!stillProcessing) {
-                box.style.color = '#c00';
-                box.textContent = '⚠️ ' + (e.message || 'Ошибка распознавания');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.textContent = '📝';
-                }
-                return;
-            }
-            await new Promise((r) => setTimeout(r, MAX_NATIVE_POLL_MS));
-        }
-    }
-    box.style.color = '#c00';
-    box.textContent = '⚠️ Сервер MAX не ответил — попробуйте ещё раз позже';
-    if (btn) {
-        btn.disabled = false;
-        btn.textContent = '📝';
-    }
 }
 
 // Волна амплитуды голосового — поле 'wave' у вложения (Komet:
@@ -184,17 +117,12 @@ function createAudioPlayer(messageId, chatId, attach) {
         return `<div class="msg-file" style="color:#888;">🎤 Голосовое сообщение ${totalLabel ? '(' + totalLabel + ')' : ''} — недоступно</div>`;
     }
     const uid = 'voiceplayer_' + ++audioPlayerSeq;
-    // audioId — отдельный ID медиа голосового (не fileId), нужен для
-    // штатной серверной расшифровки MAX (opcode 202) — см. Komet
-    // lib/models/attachment.dart (map['audioId']). Если сервер его не
-    // прислал (старый чат/иная версия протокола) — используем fallback
-    // на внешний провайдер (custom/yandex/groq) по rawUrl, как раньше.
     const audioId = attach.audioId ?? attach.mediaId ?? null;
     const transcribeBtn =
         audioId != null
             ? `
     <button type="button" id="${uid}_t_btn" title="Расшифровать"
-            onclick="transcribeVoiceMessage('${uid}', '${messageId}', '${chatId}', ${audioId != null ? audioId : 'null'}, '${rawUrl.replace(/'/g, "\\'")}', false)"
+            onclick="transcribeVoiceMessage('${uid}', '${messageId}', '${chatId}', ${audioId}, '${rawUrl.replace(/'/g, "\\'")}')"
             style="flex:0 0 auto;border:none;background:none;cursor:pointer;font-size:14px;padding:2px 4px;">📝</button>`
             : '';
 
@@ -347,13 +275,6 @@ function createVideoNotePlayer(messageId, chatId, attach) {
     // (video_note_bubble.dart: Image.memory(preview)) — используем
     // его как фон вместо голой иконки ⏺️.
     const previewUrl = attach.previewData ? hexPreviewToDataUrl(attach.previewData) : null;
-    // Расшифровка: на момент прошлой версии этого файла в MAX её для
-    // видео-кружков не было (и в снапшоте Komet, который есть под
-    // рукой, её тоже нет — video_note_bubble.dart без кнопки). Но в
-    // мае 2026 MAX выкатил серверную расшифровку видеосообщений
-    // (тот же принцип, что у голосовых — просто позже добавили),
-    // поэтому кнопку возвращаем и дергаем тот же штатный путь
-    // (opcode 202, mediaId = videoId).
     return `
   <div style="display:inline-block;">
     <div class="msg-video-note" id="${uid}"
@@ -374,99 +295,20 @@ function createVideoNotePlayer(messageId, chatId, attach) {
   </div>`;
 }
 
-// Расшифровка видео-кружка — тот же штатный путь MAX (opcode 202),
-// что и у голосовых (см. transcribeVoiceMessage/transcribeViaMaxNative
-// выше), просто mediaId = videoId вместо audioId. Без внешнего
-// провайдера — его в этом клиенте больше нет.
-async function transcribeVideoNote(uid, messageId, chatId, videoId) {
-    console.debug('[transcribe][video-note] старт распознавания (нажата кнопка 📝):', {
+function transcribeVideoNote(uid, messageId, chatId, videoId) {
+    return transcribeMessage(
         uid,
         messageId,
         chatId,
         videoId,
-    });
-
-    const local = await transcribeLocally(uid, async () => {
-        const d = document.getElementById(uid).dataset;
-        const res = await fetch('/api/video-sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messageId, chatId, token: d.token, videoId: d.videoId }),
-        });
-        const s = (await res.json()).sources || {};
-        const url = s['480p'] || s['720p'] || Object.values(s)[0];
-        if (!url) throw new Error('нет ссылки на видео');
-        return '/video?url=' + encodeURIComponent(url);
-    });
-    if (local) return;
-
-    const confirmed = window.confirm(
-        'Аудиодорожка этого видео-кружка будет отправлена на сервер ' +
-            'для расшифровки (это не полностью локальная обработка). Продолжить?'
+        () => resolveVideoUrl(document.getElementById(uid).dataset, ['480p', '720p']),
+        'Аудио этого видео-кружка'
     );
-    if (!confirmed) {
-        console.debug('[transcribe][video-note] отменено пользователем (диалог подтверждения)');
-        return;
-    }
-
-    const btn = document.getElementById(uid + '_t_btn');
-    const box = document.getElementById(uid + '_transcript');
-    if (!box) {
-        console.error(
-            '[transcribe][video-note] не найден элемент #' + uid + '_transcript — распознавание отменено'
-        );
-        return;
-    }
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = '…';
-    }
-    showTranscriptBox(box);
-    box.style.color = '#888';
-    box.textContent = 'Распознаю…';
-
-    const MAX_NATIVE_ATTEMPTS = 5;
-    const MAX_NATIVE_POLL_MS = 2000;
-    for (let attempt = 0; attempt < MAX_NATIVE_ATTEMPTS; attempt++) {
-        try {
-            const text = await transcribeViaMaxNative(chatId, messageId, videoId);
-            console.debug('[transcribe][video-note][max-native] успех:', text);
-            box.style.color = text.trim() ? '' : '#888';
-            box.textContent = text.trim() ? text : '(пусто — речь не распознана)';
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '📝';
-            }
-            return;
-        } catch (e) {
-            const stillProcessing = /status=0/.test(e.message || '');
-            console.warn(
-                `[transcribe][video-note][max-native] попытка ${attempt + 1}/${MAX_NATIVE_ATTEMPTS} не удалась:`,
-                e.message
-            );
-            if (!stillProcessing) {
-                box.style.color = '#c00';
-                box.textContent = '⚠️ ' + (e.message || 'Ошибка распознавания');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.textContent = '📝';
-                }
-                return;
-            }
-            await new Promise((r) => setTimeout(r, MAX_NATIVE_POLL_MS));
-        }
-    }
-    box.style.color = '#c00';
-    box.textContent = '⚠️ Сервер MAX не ответил — попробуйте ещё раз позже';
-    if (btn) {
-        btn.disabled = false;
-        btn.textContent = '📝';
-    }
 }
 
 async function playVideoNoteInline(uid) {
     const container = document.getElementById(uid);
-    if (!container) return;
+    if (!container || container.classList.contains('loading')) return;
     const overlay = container.querySelector('.video-note-play-overlay');
     const existingVideo = container.querySelector('video');
     if (existingVideo) {
@@ -479,61 +321,20 @@ async function playVideoNoteInline(uid) {
         }
         return;
     }
-    const messageId = container.dataset.msgId;
-    const chatId = container.dataset.chatId;
-    const token = container.dataset.token;
-    const videoId = container.dataset.videoId;
-    if (!token || !videoId) {
-        log('❌ Нет данных для видео-кружка', 'error');
-        return;
-    }
-    // Постер (если сервер его давал) грузим/кешируем только сейчас,
-    // по клику — не блокируя запуск самого видео. Если из кеша
-    // придёт раньше, чем видео начнёт играть, покажем его вместо
-    // голой иконки 🎬.
-    const posterUrl = container.dataset.poster;
-    if (posterUrl && !container.querySelector('.msg-video-poster img')) {
-        cachedObjectUrl(posterUrl)
-            .then((objUrl) => {
-                const posterBox = container.querySelector('.msg-video-poster');
-                if (posterBox && !posterBox.querySelector('img') && !posterBox.querySelector('video')) {
-                    const img = document.createElement('img');
-                    img.src = objUrl;
-                    img.alt = 'Превью видео';
-                    img.draggable = false;
-                    img.oncontextmenu = () => false;
-                    posterBox.insertBefore(img, posterBox.firstChild);
-                }
-            })
-            .catch((e) => console.warn('[video-poster] не удалось загрузить:', e));
-    }
     container.classList.add('loading');
     try {
-        const res = await fetch('/api/video-sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messageId, chatId, token, videoId }),
-        });
-        const data = await res.json();
-        const sources = data.sources || {};
-        const best = sources['720p'] || sources['480p'] || Object.values(sources)[0];
+        const videoUrl = await resolveVideoUrl(container.dataset);
         container.classList.remove('loading');
-        if (!best) {
-            log('❌ Не удалось получить видео-кружок' + (data.error ? ` (${data.error})` : ''), 'error');
-            return;
-        }
         const v = document.createElement('video');
         v.playsInline = true;
         v.muted = false;
         v.autoplay = true;
         v.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
-        v.src = '/video?url=' + encodeURIComponent(best);
+        v.src = videoUrl;
         v.onended = () => {
             if (overlay) overlay.style.display = 'flex';
         };
-        const existingImg = container.querySelector('img, div[style*="background:#1a1a1a"]');
-        if (existingImg) existingImg.remove();
-        container.insertBefore(v, container.firstChild);
+        container.querySelector('.video-note-placeholder').replaceWith(v);
         if (overlay) overlay.style.display = 'none';
     } catch (err) {
         container.classList.remove('loading');
@@ -542,11 +343,7 @@ async function playVideoNoteInline(uid) {
 }
 
 function createVideoPreview(messageId, chatId, attach) {
-    const poster = attach.thumbnail
-        ? '/img?url=' + encodeURIComponent(attach.thumbnail)
-        : attach.previewData
-          ? hexPreviewToDataUrl(attach.previewData)
-          : null;
+    const poster = attach.previewData ? hexPreviewToDataUrl(attach.previewData) : null;
     const duration = attach.duration ? formatTime(Math.round(attach.duration / 1000)) : '';
     const token = attach.token || attach.videoToken || '';
     const videoId = attach.videoId || 0;
@@ -554,18 +351,12 @@ function createVideoPreview(messageId, chatId, attach) {
     let html = `
     <div class="msg-video-container" id="${uid}"
          data-msg-id="${messageId}" data-chat-id="${chatId}" data-token="${token}" data-video-id="${videoId}"
-         ${attach.thumbnail ? `data-poster="${escapeHtml(poster)}"` : ''}
          onclick="inlineVideoTap('${uid}')">
         <div class="msg-video-poster">
 `;
-    if (attach.previewData) {
-        // previewData — маленький локально декодируемый data:URL (без
-        // сети), его можно показать сразу, это не автозагрузка.
+    if (poster) {
         html += `<img src="${poster}" alt="Превью видео" onerror="this.style.display='none'">`;
     } else {
-        // Настоящий thumbnail с сервера теперь не тянем автоматически —
-        // качаем и кешируем (cachedObjectUrl) только по клику, см.
-        // inlineVideoTap().
         html += `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#1a1a1a;color:#666;font-size:40px;">${icon('film', 40)}</div>`;
     }
     html += `
@@ -620,24 +411,13 @@ function createGifPreview(messageId, chatId, attach) {
  * всех новых GIF-контейнеров после вставки сообщений в DOM (см.
  * renderMessages), аналогично loadLottieSticker для стикеров. */
 async function initGifVideo(container) {
-    const token = container.dataset.token;
-    const videoId = container.dataset.videoId;
-    const messageId = container.dataset.msgId;
-    const chatId = container.dataset.chatId;
+    const { token, videoId, chatId } = container.dataset;
     if (!token || !videoId || !chatId) return;
     try {
-        const res = await fetch('/api/video-sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messageId, chatId, token, videoId }),
-        });
-        const data = await res.json();
-        const sources = data.sources || {};
-        const best = sources['480p'] || sources['720p'] || Object.values(sources)[0];
-        if (!best) return;
+        const videoUrl = await resolveVideoUrl(container.dataset, ['480p', '720p']);
         const posterEl = container.querySelector('img');
         const v = document.createElement('video');
-        v.src = '/video?url=' + encodeURIComponent(best);
+        v.src = videoUrl;
         v.loop = true;
         v.muted = true;
         v.autoplay = true;

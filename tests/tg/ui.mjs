@@ -116,6 +116,32 @@ assert.equal(tags.at(-1)?.[1], 'classic-start.js');
 const scripts = tags.map(([, file]) => read(path.join(classic, file)));
 for (const code of scripts) new Script(code);
 new Script(scripts.join('\n'));
+
+// При отказе от серверного распознавания не отправляем идентификаторы сообщения.
+const transcript = { style: {} };
+const requests = [];
+const voice = {
+  document: {
+    addEventListener() {},
+    getElementById: (id) => (id.endsWith('_transcript') ? transcript : null),
+  },
+  window: { confirm: () => false },
+  showTranscriptBox() {},
+  fetch: async (url, options) => {
+    requests.push(JSON.parse(options.body));
+    return Response.json({ text: 'Результат' });
+  },
+};
+new Script(read(path.join(classic, 'classic-transcribe.js'))).runInNewContext(voice);
+const messageId = '90071992547409931';
+await voice.transcribeVoiceMessage('voice', messageId, 42, 17);
+await voice.transcribeVideoNote('note', messageId, 42, 18);
+assert.equal(requests.length, 0);
+voice.window.confirm = () => true;
+await voice.transcribeVideoNote('note', messageId, 42, 18);
+assert.deepEqual(requests, [{ chatId: 42, messageId, mediaId: 18 }]);
+assert.equal(transcript.textContent, 'Результат');
+
 const pages = [...scripts.at(-1).matchAll(/page: (\w+)/g)];
 assert.ok(pages.length);
 for (const [, fn] of pages) {

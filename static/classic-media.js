@@ -320,38 +320,31 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
+async function resolveVideoUrl({ msgId, chatId, token, videoId }, qualities = ['720p', '480p']) {
+    if (!token || !videoId || videoId === '0') throw new Error('Нет данных для видео');
+    const response = await fetch('/api/video-sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId: msgId, chatId, token, videoId }),
+    });
+    const { sources = {}, error } = await response.json();
+    const url = qualities.map((quality) => sources[quality]).find(Boolean) || Object.values(sources)[0];
+    if (!url) throw new Error(error || 'Не удалось получить видео');
+    return '/video?url=' + encodeURIComponent(url);
+}
+
 async function inlineVideoTap(uid) {
     const container = document.getElementById(uid);
-    if (!container) return;
+    if (!container || container.classList.contains('loading')) return;
     const existingVideo = container.querySelector('video');
     if (existingVideo) {
         existingVideo.paused ? existingVideo.play() : existingVideo.pause();
         _showVideoControls(uid);
         return;
     }
-    const messageId = container.dataset.msgId;
-    const chatId = container.dataset.chatId;
-    const token = container.dataset.token;
-    const videoId = container.dataset.videoId;
-    if (!token || !videoId) {
-        log('❌ Нет данных для видео', 'error');
-        return;
-    }
     container.classList.add('loading');
     try {
-        const res = await fetch('/api/video-sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messageId, chatId, token, videoId }),
-        });
-        const data = await res.json();
-        const sources = data.sources || {};
-        const best = sources['720p'] || sources['480p'] || Object.values(sources)[0];
-        if (!best) {
-            log('❌ Не удалось получить видео' + (data.error ? ` (${data.error})` : ''), 'error');
-            container.classList.remove('loading');
-            return;
-        }
+        const videoUrl = await resolveVideoUrl(container.dataset);
         const posterImg = container.querySelector('.msg-video-poster img');
         const posterSrc = posterImg ? posterImg.src : '';
         const v = document.createElement('video');
@@ -361,7 +354,7 @@ async function inlineVideoTap(uid) {
         v.playsInline = true;
         v.autoplay = true;
         if (posterSrc) v.poster = posterSrc;
-        v.src = '/video?url=' + encodeURIComponent(best);
+        v.src = videoUrl;
         container.querySelector('.msg-video-poster').replaceWith(v);
         container.classList.remove('loading');
 
@@ -509,44 +502,21 @@ function toggleInlineMute(uid) {
     if (btn) btn.innerHTML = icon(video.muted ? 'volumeOff' : 'volume', 18);
 }
 
-function expandInlineVideo(uid) {
+async function expandInlineVideo(uid) {
     const container = document.getElementById(uid);
-    const video = container?.querySelector('video');
-    video.muted = true;
-    video.pause();
     if (!container) return;
-    openVideoPlayer(
-        container.dataset.msgId,
-        container.dataset.chatId,
-        container.dataset.token,
-        Number(container.dataset.videoId)
-    );
-}
-
-async function openVideoPlayer(messageId, chatId, token, videoId) {
-    currentViewerMessageId = messageId;
-    if (!token || !videoId) {
-        log('❌ Нет данных для видео', 'error');
-        return;
+    const inline = container.querySelector('video');
+    if (inline) {
+        inline.muted = true;
+        inline.pause();
     }
     log('⏳ Получаю ссылку на видео...', 'info');
     try {
-        const res = await fetch('/api/video-sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messageId, chatId, token, videoId }),
-        });
-        const data = await res.json();
-        const sources = data.sources || {};
-        const best = sources['1080p'] || sources['720p'] || sources['480p'] || Object.values(sources)[0];
-        if (!best) {
-            log('❌ Не удалось получить видео' + (data.error ? ` (${data.error})` : ''), 'error');
-            return;
-        }
+        const videoUrl = await resolveVideoUrl(container.dataset, ['1080p', '720p', '480p']);
+        currentViewerMessageId = container.dataset.msgId;
         video.pause();
         video.removeAttribute('src');
         video.load();
-        const videoUrl = '/video?url=' + encodeURIComponent(best);
         currentVideoUrl = videoUrl;
         video.src = videoUrl;
         video.load();

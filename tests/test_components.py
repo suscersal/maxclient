@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 import mx_storage
+import mx_transcribe
 from mx_protocol import MaxClient
 
 with patch("threading.Thread.start"):
@@ -18,6 +19,25 @@ with patch("threading.Thread.start"):
 
 
 class ComponentsTest(unittest.TestCase):
+    @patch("urllib.request.urlopen")
+    def test_transcription_keeps_groq_credentials_out_of_custom_requests(self, post):
+        cfg = {"url": "https://example.invalid/asr", "model": "local", "groqApiKey": "test-key"}
+        response = post.return_value.__enter__.return_value
+        response.read.return_value = b'{"text":"cloud"}'
+        self.assertEqual(
+            mx_transcribe._run_transcribe(b"voice", "audio/ogg", {**cfg, "provider": "groq"}), "cloud"
+        )
+        request = post.call_args.args[0]
+        self.assertEqual(request.full_url, mx_transcribe.TRANSCRIBE_GROQ_URL)
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+
+        response.read.return_value = b"plain text"
+        self.assertEqual(mx_transcribe._run_transcribe(b"voice", "audio/ogg", cfg), "plain text")
+        request = post.call_args.args[0]
+        self.assertEqual(request.full_url, cfg["url"])
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertIn(b'filename="voice.ogg"\r\nContent-Type: audio/ogg\r\n\r\nvoice\r\n', request.data)
+
     def test_export_is_account_scoped_and_has_local_media(self):
         messages = [{"id": n, "time": n * 1000, "sender": 42, "text": "<script>"} for n in range(1, 53)]
         messages[0]["attaches"] = [
