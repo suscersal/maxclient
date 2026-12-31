@@ -1002,111 +1002,6 @@ function cancelReply() {
     document.getElementById('replyPreviewBar')?.classList.add('hidden');
 }
 
-// ---- Кастомный диалог подтверждения удаления сообщения ----
-// Раньше тут использовался нативный confirm(), что и давало эффект
-// "не работает" — на части WebView/мобильных обёрток нативный
-// confirm() либо не показывается вовсе, либо блокирует WS-поток,
-// из-за чего клик по "ОК" не долетал до отправки пакета. Теперь
-// свой modal с двумя явными кнопками — не завязан на нативный
-// диалог браузера и гарантированно шлёт правильный forMe/forEveryone.
-let _deleteConfirmEls = null;
-function _ensureDeleteConfirmEls() {
-    if (_deleteConfirmEls) return _deleteConfirmEls;
-    const backdrop = document.createElement('div');
-    backdrop.id = 'deleteConfirmBackdrop';
-    const dialog = document.createElement('div');
-    dialog.id = 'deleteConfirmDialog';
-    backdrop.appendChild(dialog);
-    document.body.appendChild(backdrop);
-    _deleteConfirmEls = { backdrop, dialog };
-    return _deleteConfirmEls;
-}
-
-// isOwn === true -> можно выбрать "удалить для всех" через чекбокс
-// (по умолчанию отмечен, как в оригинале — Komet/Telegram).
-// isOwn === false -> чекбокса нет, сообщение удаляется только у себя.
-// Возвращает Promise<boolean|null>: true = forEveryone, false = только
-// у себя, null = отмена/закрытие диалога.
-function showDeleteConfirmDialog(isOwn, count = 1) {
-    const { backdrop, dialog } = _ensureDeleteConfirmEls();
-    return new Promise((resolve) => {
-        let settled = false;
-        let alsoForEveryone = isOwn; // чекбокс отмечен по умолчанию, как в Komet
-
-        const close = (result) => {
-            if (settled) return;
-            settled = true;
-            backdrop.classList.remove('active');
-            backdrop.removeEventListener('click', onBackdropClick);
-            document.removeEventListener('keydown', onKeydown);
-            resolve(result);
-        };
-        const onBackdropClick = (e) => {
-            if (e.target === backdrop) close(null);
-        };
-        const onKeydown = (e) => {
-            if (e.key === 'Escape') close(null);
-        };
-
-        dialog.innerHTML = '';
-
-        const title = document.createElement('p');
-        title.className = 'dcd-title';
-        title.textContent = 'Удалить сообщение';
-
-        const text = document.createElement('p');
-        text.className = 'dcd-text';
-        const noun = count === 1 ? 'сообщение' : 'сообщения';
-        text.textContent = `Вы уверены, что хотите удалить ${count} ${noun}`;
-
-        dialog.appendChild(title);
-        dialog.appendChild(text);
-
-        let checkboxEl = null;
-        if (isOwn) {
-            const checkRow = document.createElement('div');
-            checkRow.className = 'dcd-check-row';
-            checkboxEl = document.createElement('div');
-            checkboxEl.className = 'dcd-checkbox checked';
-            checkboxEl.innerHTML =
-                '<svg viewBox="0 0 16 16" fill="none"><path d="M3 8.5L6.2 11.5L13 4.5" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            const label = document.createElement('span');
-            label.className = 'dcd-check-label';
-            label.textContent = 'Удалить для всех?';
-            checkRow.appendChild(checkboxEl);
-            checkRow.appendChild(label);
-            checkRow.onclick = () => {
-                alsoForEveryone = !alsoForEveryone;
-                checkboxEl.classList.toggle('checked', alsoForEveryone);
-            };
-            dialog.appendChild(checkRow);
-        }
-
-        const actions = document.createElement('div');
-        actions.className = 'dcd-actions';
-
-        const deleteBtn = document.createElement('button');
-        deleteBtn.type = 'button';
-        deleteBtn.className = 'dcd-btn danger';
-        deleteBtn.textContent = 'Удалить';
-        deleteBtn.onclick = () => close(isOwn && alsoForEveryone);
-        actions.appendChild(deleteBtn);
-
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dcd-btn cancel';
-        cancelBtn.textContent = 'Отменить';
-        cancelBtn.onclick = () => close(null);
-        actions.appendChild(cancelBtn);
-
-        dialog.appendChild(actions);
-
-        backdrop.classList.add('active');
-        backdrop.addEventListener('click', onBackdropClick);
-        document.addEventListener('keydown', onKeydown);
-    });
-}
-
 // ---- Удаление сообщения ----
 // Последняя отправленная попытка удаления — нужна, чтобы откатить
 // оптимистичную пометку "удалено", если сервер ответит ошибкой
@@ -1125,26 +1020,15 @@ let addMemberTargetChatId = null;
 
 async function deleteMessageAction(m, isOwn) {
     if (currentChatId == null) return;
-    const forEveryone = await showDeleteConfirmDialog(isOwn, 1);
-    if (forEveryone === null) return; // отмена
     const chatId = currentChatId;
+    const forEveryone = await confirmChatAction('Удалить сообщение', 'Удалить это сообщение?', 'Удалить', {
+        showForEveryone: isOwn,
+    });
+    if (forEveryone === null || chatId !== currentChatId) return;
+    // Идентификаторы MAX могут превышать точность Number.
     const messageIds = [String(m.id)];
     lastDeleteAttempt = { chatId, messageIds };
-    // ВАЖНО: id сообщений в MAX — большие 64-битные числа, зачастую
-    // превышающие Number.MAX_SAFE_INTEGER. Раньше здесь было
-    // `Number(m.id) || m.id` — Number() на такой строке не даёт 0,
-    // а даёт округлённое (уже неверное) число, поэтому `||` никогда
-    // не срабатывал и на сервер уходил испорченный id: сервер такое
-    // сообщение просто не находил, и удаление молча ничего не делало.
-    // Отправляем id как есть (строкой) — bridge.py сам разворачивает
-    // его обратно в точный int через numify_big_int_strings, точно
-    // так же, как уже сделано для read-mark (см. sendReadMark).
-    send(66, {
-        chatId,
-        messageIds: [m.id],
-        forMe: !forEveryone,
-        itemType: 'REGULAR',
-    });
+    send(66, { chatId, messageIds: [m.id], forMe: !isOwn || !forEveryone, itemType: 'REGULAR' });
     // Оптимистично помечаем как удалённое сразу, не дожидаясь пуша.
     // При ошибке от сервера это откатывается через lastDeleteAttempt.
     await markMessagesDeleted(chatId, messageIds);

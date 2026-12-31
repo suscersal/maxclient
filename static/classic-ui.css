@@ -2161,240 +2161,63 @@ html[data-theme='dark'] .bot-cmd-link:active {
     display: block;
 }
 
-/* ---- Кастомный диалог подтверждения удаления сообщения ---- */
-#deleteConfirmBackdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 1000010;
-    background: rgba(0, 0, 0, 0.4);
-    display: none;
-    align-items: center;
-    justify-content: center;
-}
-
-#deleteConfirmBackdrop.active {
-    display: flex;
-}
-
-#deleteConfirmDialog {
+#chatConfirm {
+    margin: auto;
     width: min(340px, 88vw);
     background: var(--tg-panel);
+    color: var(--tg-text);
+    border: none;
     border-radius: 20px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+}
+#chatConfirm::backdrop {
+    background: rgba(0, 0, 0, 0.4);
+}
+#chatConfirm form {
     padding: 24px 22px 20px;
-    box-sizing: border-box;
-    transition: background 0.15s ease;
-}
-
-#deleteConfirmDialog .dcd-title {
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--tg-text);
-    margin: 0 0 14px;
-}
-
-#deleteConfirmDialog .dcd-text {
     font-size: 15px;
-    color: var(--tg-text);
-    margin: 0 0 16px;
     line-height: 1.4;
 }
-
-#deleteConfirmDialog .dcd-check-row {
+#chatConfirm h2 {
+    font-size: 22px;
+    margin-bottom: 14px;
+}
+#chatConfirm label:not([hidden]) {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 0 0 22px;
+    margin-top: 16px;
     cursor: pointer;
-    user-select: none;
 }
-
-#deleteConfirmDialog .dcd-checkbox {
+#chatConfirm input {
     width: 22px;
     height: 22px;
-    border-radius: 50%;
-    border: 2px solid var(--tg-border);
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-    transition:
-        background 0.12s ease,
-        border-color 0.12s ease;
+    accent-color: var(--tg-blue);
 }
-
-#deleteConfirmDialog .dcd-checkbox.checked {
-    background: var(--tg-blue);
-    border-color: var(--tg-blue);
-}
-
-#deleteConfirmDialog .dcd-checkbox svg {
-    width: 13px;
-    height: 13px;
-    display: none;
-}
-
-#deleteConfirmDialog .dcd-checkbox.checked svg {
-    display: block;
-}
-
-#deleteConfirmDialog .dcd-check-label {
-    font-size: 15px;
-    color: var(--tg-text);
-}
-
-#deleteConfirmDialog .dcd-actions {
+#chatConfirm footer {
     display: flex;
     gap: 10px;
+    margin-top: 16px;
 }
-
-#deleteConfirmDialog .dcd-btn {
-    flex: 1 1 0;
+#chatConfirm footer.stacked {
+    flex-direction: column;
+}
+#chatConfirm button {
+    flex: 1;
     border: none;
     padding: 13px 10px;
     font-size: 15px;
     font-weight: 700;
     border-radius: 12px;
     cursor: pointer;
-    text-align: center;
-}
-
-#deleteConfirmDialog .dcd-btn.danger {
-    background: #e2503f;
-    color: #fff;
-}
-
-#deleteConfirmDialog .dcd-btn.danger:hover,
-#deleteConfirmDialog .dcd-btn.danger:active {
-    background: #cf4534;
-}
-
-#deleteConfirmDialog .dcd-btn.cancel {
     background: var(--tg-border);
     color: var(--tg-text);
 }
-
-#deleteConfirmDialog .dcd-btn.cancel:hover,
-#deleteConfirmDialog .dcd-btn.cancel:active {
-    filter: brightness(0.94);
-}
-
-#simpleConfirmBackdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 1000010;
-    background: rgba(0, 0, 0, 0.4);
-    display: none;
-    align-items: center;
-    justify-content: center;
-}
-
-#simpleConfirmBackdrop.active {
-    display: flex;
-}
-
-#simpleConfirmDialog {
-    width: min(340px, 88vw);
-    background: var(--tg-panel);
-    border-radius: 20px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
-    padding: 24px 22px 20px;
-    box-sizing: border-box;
-    transition: background 0.15s ease;
-}
-
-#simpleConfirmDialog .dcd-title {
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--tg-text);
-    margin: 0 0 14px;
-}
-
-#simpleConfirmDialog .dcd-text {
-    font-size: 15px;
-    color: var(--tg-text);
-    margin: 0 0 16px;
-    line-height: 1.4;
-}
-
-#simpleConfirmDialog .dcd-check-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 22px;
-    cursor: pointer;
-    user-select: none;
-}
-
-#simpleConfirmDialog .dcd-checkbox {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    border: 2px solid var(--tg-border);
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-    transition:
-        background 0.12s ease,
-        border-color 0.12s ease;
-}
-
-#simpleConfirmDialog .dcd-checkbox.checked {
-    background: var(--tg-blue);
-    border-color: var(--tg-blue);
-}
-
-#simpleConfirmDialog .dcd-checkbox svg {
-    width: 13px;
-    height: 13px;
-    display: none;
-}
-
-#simpleConfirmDialog .dcd-checkbox.checked svg {
-    display: block;
-}
-
-#simpleConfirmDialog .dcd-check-label {
-    font-size: 15px;
-    color: var(--tg-text);
-}
-
-#simpleConfirmDialog .dcd-actions {
-    display: flex;
-    gap: 10px;
-}
-
-#simpleConfirmDialog .dcd-btn {
-    flex: 1 1 0;
-    border: none;
-    padding: 13px 10px;
-    font-size: 15px;
-    font-weight: 700;
-    border-radius: 12px;
-    cursor: pointer;
-    text-align: center;
-}
-
-#simpleConfirmDialog .dcd-btn.danger {
+#chatConfirm button[value='confirm'] {
     background: #e2503f;
     color: #fff;
 }
-
-#simpleConfirmDialog .dcd-btn.danger:hover,
-#simpleConfirmDialog .dcd-btn.danger:active {
-    background: #cf4534;
-}
-
-#simpleConfirmDialog .dcd-btn.cancel {
-    background: var(--tg-border);
-    color: var(--tg-text);
-}
-
-#simpleConfirmDialog .dcd-btn.cancel:hover,
-#simpleConfirmDialog .dcd-btn.cancel:active {
+#chatConfirm button:is(:hover, :active) {
     filter: brightness(0.94);
 }
 
@@ -5115,25 +4938,6 @@ html[data-theme='dark'] #msgActionPanel .map-action:active {
 
 html[data-theme='dark'] #msgActionPanel .map-emoji-row {
     border-bottom-color: rgba(255, 255, 255, 0.1) !important;
-}
-
-/* --- Диалог подтверждения удаления --- */
-html[data-theme='dark'] #deleteConfirmDialog {
-    background: #1c1c1e !important;
-}
-
-html[data-theme='dark'] #deleteConfirmDialog .dcd-checkbox {
-    border-color: #5a5a5e !important;
-}
-
-html[data-theme='dark'] #deleteConfirmDialog .dcd-btn.cancel {
-    background: #2c2c2e !important;
-    color: #fff !important;
-}
-
-html[data-theme='dark'] #deleteConfirmDialog .dcd-btn.cancel:hover,
-html[data-theme='dark'] #deleteConfirmDialog .dcd-btn.cancel:active {
-    background: #3a3a3c !important;
 }
 
 /* --- Плашка «Ответ на сообщение» --- */

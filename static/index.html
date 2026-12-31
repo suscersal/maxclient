@@ -940,6 +940,19 @@
       <div id="log"></div>
     </div>
 
+    <dialog id="chatConfirm" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+      <form method="dialog">
+        <h2 id="confirmTitle"></h2>
+        <p id="confirmText"></p>
+        <label hidden><input type="checkbox" /> Удалить для всех?</label>
+        <footer>
+          <button value="confirm"></button>
+          <button value="alternative" hidden></button>
+          <button value="cancel" autofocus>Отменить</button>
+        </footer>
+      </form>
+    </dialog>
+
     <dialog class="attachment-editor" id="photoEditor" aria-labelledby="photoEditorTitle">
       <form method="dialog">
         <header>

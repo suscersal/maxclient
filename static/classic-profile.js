@@ -610,134 +610,32 @@ function closeChatProfile() {
     document.body.style.overflow = '';
 }
 
-// ===================================================================
-// Общий модальный confirm() (без нативного confirm() — он ненадёжен
-// в некоторых мобильных WebView, см. комментарий у
-// showDeleteConfirmDialog выше). Переиспользует CSS-классы dcd-*.
-// ===================================================================
-let _simpleConfirmEls = null;
-function _ensureSimpleConfirmEls() {
-    if (_simpleConfirmEls) return _simpleConfirmEls;
-    const backdrop = document.createElement('div');
-    backdrop.id = 'simpleConfirmBackdrop';
-    backdrop.className = 'dcd-backdrop';
-    const dialog = document.createElement('div');
-    dialog.id = 'simpleConfirmDialog';
-    dialog.className = 'dcd-dialog';
-    backdrop.appendChild(dialog);
-    document.body.appendChild(backdrop);
-    _simpleConfirmEls = { backdrop, dialog };
-    return _simpleConfirmEls;
-}
-function showSimpleConfirmDialog(title, text, confirmLabel, danger) {
-    const { backdrop, dialog } = _ensureSimpleConfirmEls();
+// null — отмена. false — выбран вариант «только у себя».
+function confirmChatAction(title, text, label, { alternative, showForEveryone = false } = {}) {
+    const dialog = document.getElementById('chatConfirm');
+    if (dialog.onclose) return null;
+    dialog.querySelector('h2').textContent = title;
+    dialog.querySelector('p').textContent = text;
+    dialog.querySelector('[value="confirm"]').textContent = label;
+    const second = dialog.querySelector('[value="alternative"]');
+    second.textContent = alternative || '';
+    second.hidden = !alternative;
+    dialog.querySelector('footer').classList.toggle('stacked', !!alternative);
+    dialog.querySelector('label').hidden = !showForEveryone;
+    const checkbox = dialog.querySelector('input');
+    checkbox.checked = showForEveryone;
+    dialog.returnValue = 'cancel';
+    dialog.onclick = (event) => {
+        if (event.target === dialog) dialog.close('cancel');
+    };
+    dialog.onkeydown = (event) => event.stopPropagation();
+    dialog.showModal();
     return new Promise((resolve) => {
-        let settled = false;
-        const close = (result) => {
-            if (settled) return;
-            settled = true;
-            backdrop.classList.remove('active');
-            backdrop.removeEventListener('click', onBackdropClick);
-            document.removeEventListener('keydown', onKeydown);
-            resolve(result);
+        dialog.onclose = () => {
+            dialog.onclose = null;
+            if (dialog.returnValue === 'confirm') resolve(!showForEveryone || checkbox.checked);
+            else resolve(dialog.returnValue === 'alternative' ? false : null);
         };
-        const onBackdropClick = (e) => {
-            if (e.target === backdrop) close(false);
-        };
-        const onKeydown = (e) => {
-            if (e.key === 'Escape') close(false);
-        };
-
-        dialog.innerHTML = '';
-        const titleEl = document.createElement('p');
-        titleEl.className = 'dcd-title';
-        titleEl.textContent = title;
-        const textEl = document.createElement('p');
-        textEl.className = 'dcd-text';
-        textEl.textContent = text;
-        dialog.appendChild(titleEl);
-        dialog.appendChild(textEl);
-
-        const actions = document.createElement('div');
-        actions.className = 'dcd-actions';
-        const okBtn = document.createElement('button');
-        okBtn.type = 'button';
-        okBtn.className = 'dcd-btn ' + (danger ? 'danger' : '');
-        okBtn.textContent = confirmLabel;
-        okBtn.onclick = () => close(true);
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dcd-btn cancel';
-        cancelBtn.textContent = 'Отменить';
-        cancelBtn.onclick = () => close(false);
-        actions.appendChild(okBtn);
-        actions.appendChild(cancelBtn);
-        dialog.appendChild(actions);
-
-        backdrop.classList.add('active');
-        backdrop.addEventListener('click', onBackdropClick);
-        document.addEventListener('keydown', onKeydown);
-    });
-}
-
-// Диалог с тремя вариантами (переиспользует тот же DOM-узел/CSS, что
-// showSimpleConfirmDialog, — просто рисует 3 кнопки вместо 2).
-// Возвращает 'primary' | 'secondary' | null (отмена).
-function showThreeWayConfirmDialog(title, text, primaryLabel, secondaryLabel) {
-    const { backdrop, dialog } = _ensureSimpleConfirmEls();
-    return new Promise((resolve) => {
-        let settled = false;
-        const close = (result) => {
-            if (settled) return;
-            settled = true;
-            backdrop.classList.remove('active');
-            backdrop.removeEventListener('click', onBackdropClick);
-            document.removeEventListener('keydown', onKeydown);
-            resolve(result);
-        };
-        const onBackdropClick = (e) => {
-            if (e.target === backdrop) close(null);
-        };
-        const onKeydown = (e) => {
-            if (e.key === 'Escape') close(null);
-        };
-
-        dialog.innerHTML = '';
-        const titleEl = document.createElement('p');
-        titleEl.className = 'dcd-title';
-        titleEl.textContent = title;
-        const textEl = document.createElement('p');
-        textEl.className = 'dcd-text';
-        textEl.textContent = text;
-        dialog.appendChild(titleEl);
-        dialog.appendChild(textEl);
-
-        const actions = document.createElement('div');
-        actions.className = 'dcd-actions';
-        actions.style.flexDirection = 'column';
-        const primaryBtn = document.createElement('button');
-        primaryBtn.type = 'button';
-        primaryBtn.className = 'dcd-btn danger';
-        primaryBtn.textContent = primaryLabel;
-        primaryBtn.onclick = () => close('primary');
-        const secondaryBtn = document.createElement('button');
-        secondaryBtn.type = 'button';
-        secondaryBtn.className = 'dcd-btn cancel';
-        secondaryBtn.textContent = secondaryLabel;
-        secondaryBtn.onclick = () => close('secondary');
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dcd-btn cancel';
-        cancelBtn.textContent = 'Отменить';
-        cancelBtn.onclick = () => close(null);
-        actions.appendChild(primaryBtn);
-        actions.appendChild(secondaryBtn);
-        actions.appendChild(cancelBtn);
-        dialog.appendChild(actions);
-
-        backdrop.classList.add('active');
-        backdrop.addEventListener('click', onBackdropClick);
-        document.addEventListener('keydown', onKeydown);
     });
 }
 
@@ -1040,42 +938,31 @@ async function clearChatHistoryAction(chatId) {
     const chat = chatsById[chatId];
     if (!chat) return;
 
-    // В личных чатах с контактом даём выбор: очистить только у себя
-    // (forAll:false) или у обеих сторон (forAll:true, chatClear=54).
-    if (chat.type === 'DIALOG') {
-        const choice = await showThreeWayConfirmDialog(
-            'Очистить чат',
-            'Удалить все сообщения в этом чате у всех или только у себя?',
-            'Удалить у всех',
-            'Удалить только у себя'
-        );
-        if (!choice) return;
-        send(54, { chatId, lastEventTime: Date.now(), forAll: choice === 'primary' });
-        return;
-    }
-
-    // Для групп/каналов это просто локальная очистка кэша (кнопка
-    // «Очистить чат (кэш)») — историю на сервере не трогаем.
-    const ok = await showSimpleConfirmDialog(
-        'Очистить чат',
-        'Локальная копия сообщений (кэш) этого чата будет очищена. Продолжить?',
-        'Очистить',
-        true
-    );
-    if (!ok) return;
-    send(54, { chatId, lastEventTime: Date.now(), forAll: false });
+    const personal = chat.type === 'DIALOG';
+    const forAll = personal
+        ? await confirmChatAction(
+              'Очистить чат',
+              'Удалить все сообщения в этом чате у всех или только у себя?',
+              'Удалить у всех',
+              { alternative: 'Удалить только у себя' }
+          )
+        : await confirmChatAction(
+              'Очистить чат',
+              'Локальная копия сообщений (кэш) этого чата будет очищена. Продолжить?',
+              'Очистить'
+          );
+    if (forAll !== null) send(54, { chatId, lastEventTime: Date.now(), forAll: personal && forAll });
 }
 
 async function leaveChatAction(chatId) {
     const chat = chatsById[chatId];
     const isChannel = chat && chat.type === 'CHANNEL';
-    const ok = await showSimpleConfirmDialog(
+    const ok = await confirmChatAction(
         isChannel ? 'Покинуть канал' : 'Покинуть группу',
         isChannel
             ? 'Вы уверены, что хотите покинуть этот канал?'
             : 'Вы уверены, что хотите покинуть эту группу?',
-        'Покинуть',
-        true
+        'Покинуть'
     );
     if (!ok) return;
     lastChatLeaveId = chatId;
@@ -1084,12 +971,7 @@ async function leaveChatAction(chatId) {
 }
 
 async function deleteChatAction(chatId) {
-    const ok = await showSimpleConfirmDialog(
-        'Удалить чат',
-        'Чат будет удалён из списка. Продолжить?',
-        'Удалить',
-        true
-    );
+    const ok = await confirmChatAction('Удалить чат', 'Чат будет удалён из списка. Продолжить?', 'Удалить');
     if (!ok) return;
     lastChatDeleteId = chatId;
     send(52, { chatId, lastEventTime: Date.now(), forAll: false });

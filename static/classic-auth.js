@@ -93,7 +93,7 @@ function stopCallOut() {
     callOutTimer = callOutTick = null;
 }
 
-async function applyVerifyResult(data) {
+function applyVerifyResult(data, fallback = 'Не удалось войти') {
     if (data.needPassword) {
         document.getElementById('passwordSection').classList.remove('hidden');
         document.getElementById('passwordHint').textContent = '💡 Подсказка: ' + (data.hint || '');
@@ -117,8 +117,8 @@ async function applyVerifyResult(data) {
         }
         return;
     }
-    log('❌ Ошибка: ' + (data.error || 'Не удалось войти'), 'error');
-    document.getElementById('authStatus').textContent = '❌ ' + (data.error || 'Не удалось войти');
+    log('❌ Ошибка: ' + (data.error || fallback), 'error');
+    document.getElementById('authStatus').textContent = '❌ ' + (data.error || fallback);
 }
 
 function startCallOut(co) {
@@ -174,7 +174,7 @@ function startCallOut(co) {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ trackId: co.trackId }),
                 });
-                await applyVerifyResult(await lr.json());
+                applyVerifyResult(await lr.json());
                 return;
             }
             if (d.status === 3) {
@@ -245,34 +245,7 @@ document.getElementById('verifyCode').onclick = async () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code }),
         });
-        const data = await res.json();
-        if (data.needPassword) {
-            document.getElementById('passwordSection').classList.remove('hidden');
-            document.getElementById('passwordHint').textContent = '💡 Подсказка: ' + (data.hint || '');
-            document.getElementById('passwordEmail').textContent = '📧 ' + (data.email || '');
-            document.getElementById('authStatus').textContent = '🔒 Требуется ввод пароля';
-            log('🔒 Требуется ввод пароля', 'info');
-            return;
-        }
-        if (data.needRegistration) {
-            document.getElementById('registrationSection').classList.remove('hidden');
-            document.getElementById('authStatus').textContent = '🆕 Этого номера ещё нет в MAX — введите имя';
-            log('🆕 Аккаунт не найден, нужна регистрация', 'info');
-            return;
-        }
-        if (data.success) {
-            log('✅ Авторизация успешна!', 'success');
-            setStatus('Авторизован', 'success');
-            showAuthenticatedUI();
-            if (isConnected) {
-                send(19, { chatsSync: 0, contactsSync: 0, interactive: true });
-            }
-            return;
-        } else {
-            log('❌ Ошибка: ' + (data.error || 'Неверный код'), 'error');
-            document.getElementById('authStatus').textContent = '❌ ' + (data.error || 'Неверный код');
-            return;
-        }
+        return applyVerifyResult(await res.json(), 'Неверный код');
     } catch (e) {
         log('⚠️ API недоступен, использую WebSocket', 'info');
     }
