@@ -17,12 +17,13 @@ DEST="android/app/src/main/python"
 
 echo "[sync] Копирую bridge.py -> $DEST/bridge.py"
 cp bridge.py mx_*.py "$DEST/"
+cp static/classic-*.js static/classic-*.css "$DEST/"
 
 echo "[sync] Копирую static/*.json и index.html и gifы -> $DEST/"
 cp static/index.html "$DEST/index.html"
 cp static/manifest.json "$DEST/manifest.json"
 cp static/calls.js "$DEST/calls.js"
-cp static/asr.js static/asr-worker.js "$DEST/"
+cp static/debug-console.js static/asr.js static/asr-worker.js "$DEST/"
 cp static/loading.gif "$DEST/loading.gif"
 cp -r static/assets/. "$DEST/assets"
 

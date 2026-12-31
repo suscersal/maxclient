@@ -75,7 +75,7 @@ jobs:
           # адаптер MAX<->Web K, scripts/tg/ext3.js) ДОСТАВЛЯЮТСЯ через OTA как
           # tg/index.worker-*.js (см. generate-ota-manifest.sh, bridge.py: оверлей
           # /tg/). Их изменение — тоже hot-update, без сборки APK.
-          TG_HOT_REGEX='^static/tg/(index\.html|mx-ui\.js|(index\.worker|index|apiManagerProxy|settings|state|buttonMenu|sw)-[A-Za-z0-9_-]+\.(js|css))$'
+          TG_HOT_REGEX='^static/tg/(index\.html|mx-ui(-[a-z-]+)?\.(js|css|json|png)|(app|lang|langPack|langSign|index\.worker|index|apiManagerProxy|settings|state|buttonMenu|sw)-[A-Za-z0-9_-]+\.(js|css))$'
           TG_CHANGED=$(echo "$NON_IGNORED" | grep -E '^static/tg/' | grep -Ev "$TG_HOT_REGEX" || true)
 
           if [[ -z "$NON_HOT" && -z "$TG_CHANGED" ]]; then
@@ -339,6 +339,12 @@ jobs:
             --hidden-import=webview `
             --collect-all webview `
             --add-data "static/index.html;static" `
+            --add-data "static/classic-*.js;static" `
+            --add-data "static/classic-*.css;static" `
+            --add-data "static/debug-console.js;static" `
+            --add-data "static/asr.js;static" `
+            --add-data "static/asr-worker.js;static" `
+            --add-data "static/calls.js;static" `
             --add-data "static/manifest.json;static" `
             --add-data "static/assets/favorite.png;static" `
             --add-data "static/loading.gif;static" `
@@ -455,6 +461,8 @@ jobs:
           files: |
             ota/*.py
             ota/*.html
+            ota/*.js
+            ota/*.css
             ota/*.json
             ota/*.gif
             ota/assets/*
