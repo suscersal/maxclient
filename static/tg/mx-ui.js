@@ -1302,7 +1302,6 @@
     ));
     pg.body.appendChild(sec('Общее'));
     pg.body.appendChild(card(
-      row({ icon: 'gift', title: 'Пригласить друзей', chev: 1, onclick: function () { open('invite'); } }),
       row({ icon: 'db', title: 'Облачное хранилище', sub: 'Файлы в скрытой группе', chev: 1, onclick: function () { open('cloud'); } }),
       row({ icon: 'gift', title: 'Снег', sub: 'Лёгкий снег с 1 декабря по 3 января', toggle: { on: snowWanted(), onchange: function (v) { lsSet('maxclient_snow', v ? '1' : '0'); if (v) snowStart(); else snowStop(); } } }),
       row({ icon: 'lock', title: 'Код-пароль', sub: pcGet() ? 'Включён' : 'Выключен', chev: 1, onclick: function () { open('passcode'); } }),
@@ -1656,7 +1655,10 @@
       '.mxn button{flex:1;border:0;background:none;color:inherit;font:inherit;font-size:13px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px 7px;border-radius:28px;cursor:pointer;-webkit-tap-highlight-color:transparent}',
       '.mxn button.on{color:var(--primary-color,#8774e1);background:rgba(128,128,128,.2)}',
       '.mxn button:active{background:rgba(128,128,128,.28)}',
-      '@media (max-width:899px){body.is-left-column-shown .mxn{display:flex}body.mx-fs .mxn{display:none!important}',
+      '@media (max-width:899px){body.is-left-column-shown .mxn{display:flex}body.mx-fs .mxn,body.mx-sub .mxn{display:none!important}',
+      /* чтобы последние строки и уведомления не уезжали под панель */
+      'body.is-left-column-shown #column-left :is(#contacts-container,.settings-container) .scrollable-y{padding-bottom:96px}',
+      'body.is-left-column-shown:not(.mx-sub):not(.mx-fs) .mxu-toast{bottom:calc(104px + env(safe-area-inset-bottom,0px))}',
       'body.is-left-column-shown #column-left .chatlist-container{padding-bottom:96px}',
       'body.is-left-column-shown #column-left .btn-circle.btn-corner{bottom:92px!important}}'
     ].join('');
@@ -1732,15 +1734,20 @@
       fsPend = false;
       if (!document.body) return;
       document.body.classList.toggle('mx-fs', !!document.querySelector('#stories-viewer > *, .stories-viewer, .media-viewer-whole'));
+      /* панель и подсветка — по тому, что реально открыто в левой колонке */
+      var a = [].slice.call(document.querySelectorAll('#column-left .sidebar-slider-item.active')).pop();
+      var tab = !a || a.classList.contains('item-main') ? 'chats' : a.id === 'contacts-container' ? 'contacts' : a.classList.contains('settings-container') ? 'settings' : null;
+      document.body.classList.toggle('mx-sub', !tab);
+      /* подарки и Premium — из Telegram, в MAX их нет: открывали посторонние окна */
+      [].forEach.call(document.querySelectorAll('#column-left .settings-container .row'), function (r) {
+        if (!/^\W*(MAX Client Premium|Отправить подарок|Send a Gift)/.test(r.textContent)) return;
+        r.style.display = 'none';
+        var box = r.closest('.sidebar-left-section-container');
+        if (box && ![].some.call(box.querySelectorAll('.row'), function (x) { return x.style.display !== 'none'; })) box.style.display = 'none';
+      });
+      if (tab && tab !== cur) set(tab);
     }
-    new MutationObserver(function () { if (!fsPend) { fsPend = true; requestAnimationFrame(syncFs); } }).observe(document.documentElement, { childList: true, subtree: true });
-    /* ушли из настроек (стрелкой, свайпом, «Назад») — подсветка «Чаты» */
-    var inSettings = false;   /* пока вкладка открывается, подсветку не сбрасываем */
-    new MutationObserver(function () {
-      var open_ = !!document.querySelector('.mxu-root, #column-left .sidebar-slider-item.active:not(.item-main)');
-      if (cur === 'settings' && inSettings && !open_) set('chats');
-      inSettings = cur === 'settings' && open_;
-    })
+    new MutationObserver(function () { if (!fsPend) { fsPend = true; requestAnimationFrame(syncFs); } })
       .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   })();
 
