@@ -16,7 +16,7 @@ cd "$ROOT_DIR"
 DEST="android/app/src/main/python"
 
 echo "[sync] Копирую bridge.py -> $DEST/bridge.py"
-cp bridge.py "$DEST/bridge.py"
+cp bridge.py mx_*.py "$DEST/"
 
 echo "[sync] Копирую static/*.json и index.html и gifы -> $DEST/"
 cp static/index.html "$DEST/index.html"
@@ -44,7 +44,7 @@ cp static/loading.gif "$DEST_ASSETS/loading.gif"
 
 echo "[sync] Патчу импорт msgpack -> msgpack_lite (Chaquopy не собирает C-расширение msgpack)"
 # Файлы в проекте с CRLF-переносами строк, поэтому учитываем необязательный \r перед концом строки
-sed -i.bak 's/^import msgpack\r\{0,1\}$/import msgpack_lite as msgpack\r/' "$DEST/bridge.py"
-rm -f "$DEST/bridge.py.bak"
+sed -i.bak 's/^import msgpack\r\{0,1\}$/import msgpack_lite as msgpack\r/' "$DEST/mx_protocol.py"
+rm -f "$DEST/mx_protocol.py.bak"
 
 echo "[sync] Готово."
