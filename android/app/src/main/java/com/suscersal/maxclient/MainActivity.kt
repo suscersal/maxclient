@@ -66,18 +66,24 @@ class MainActivity : AppCompatActivity() {
     private val notifChannelId = "max_client_messages"
     private var notifIdCounter = 1
 
-    // Микрофон для звонков (static/calls.js -> getUserMedia). WebView сам не умеет
-    // просить RECORD_AUDIO: запрос страницы приходит в WebChromeClient.onPermissionRequest,
-    // там мы просим у системы разрешение и отвечаем WebView (grant/deny).
-    private var pendingMicRequest: android.webkit.PermissionRequest? = null
-    private val micPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val req = pendingMicRequest
-        pendingMicRequest = null
-        if (req != null) {
-            if (granted) req.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-            else req.deny()
+    private val mediaPermissions = mapOf(
+        android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
+        android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA
+    )
+    private var pendingMediaRequest: android.webkit.PermissionRequest? = null
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val request = pendingMediaRequest ?: return@registerForActivityResult
+        pendingMediaRequest = null
+        if (request.resources.all { resource ->
+                val permission = mediaPermissions[resource] ?: return@all false
+                ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+            }
+        ) {
+            request.grant(request.resources)
+        } else {
+            request.deny()
         }
     }
 
@@ -346,27 +352,30 @@ class MainActivity : AppCompatActivity() {
             override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
                 if (request == null) return
                 runOnUiThread {
-                    // Только наша локальная страница и только микрофон (камеры в клиенте нет).
-                    val host = request.origin?.host
-                    val wantsMic = request.resources.contains(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                    if ((host != "127.0.0.1" && host != "localhost") || !wantsMic) {
+                    val origin = request.origin
+                    val permissions = request.resources.mapNotNull { mediaPermissions[it] }
+                    if (origin.scheme != "http" || origin.port != port ||
+                        origin.host !in setOf("127.0.0.1", "localhost") ||
+                        permissions.isEmpty() || permissions.size != request.resources.size ||
+                        pendingMediaRequest != null
+                    ) {
                         request.deny()
                         return@runOnUiThread
                     }
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
-                        == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        request.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    val missing = permissions.filter {
+                        ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missing.isEmpty()) {
+                        request.grant(request.resources)
                     } else {
-                        pendingMicRequest?.deny()
-                        pendingMicRequest = request
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        pendingMediaRequest = request
+                        mediaPermissionLauncher.launch(missing.toTypedArray())
                     }
                 }
             }
 
             override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest?) {
-                if (request != null && request === pendingMicRequest) pendingMicRequest = null
+                if (request === pendingMediaRequest) pendingMediaRequest = null
             }
 
             override fun onShowFileChooser(
