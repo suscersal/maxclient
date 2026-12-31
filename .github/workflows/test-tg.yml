@@ -5,12 +5,28 @@ on:
     paths:
       - "scripts/tg/**"
       - "static/tg/index.worker-*.js"
+      - "static/tg/buttonMenu-*.js"
+      - "static/tg/lang*.js"
+      - "static/tg/app-*.js"
+      - "static/tg/index.html"
+      - "static/tg/mx-ui*"
+      - "static/classic-*"
+      - "static/debug-console.js"
+      - "static/index.html"
       - "tests/tg/**"
       - ".github/workflows/test-tg.yml"
   pull_request:
     paths:
       - "scripts/tg/**"
       - "static/tg/index.worker-*.js"
+      - "static/tg/buttonMenu-*.js"
+      - "static/tg/lang*.js"
+      - "static/tg/app-*.js"
+      - "static/tg/index.html"
+      - "static/tg/mx-ui*"
+      - "static/classic-*"
+      - "static/debug-console.js"
+      - "static/index.html"
       - "tests/tg/**"
       - ".github/workflows/test-tg.yml"
 
