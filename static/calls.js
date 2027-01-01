@@ -341,7 +341,7 @@
 
   // Фронтальная ↔ тыльная: replaceTrack без пересогласования SDP
   Session.prototype.flipCamera = async function () {
-    if (this.ended || this.switching || !this.pc || this.videoMode !== 'camera' || !this.videoTrack) return;
+    if (this.ended || this.switching || this.videoMode !== 'camera' || !this.videoTrack) return;
     const previous = this.videoTrack;
     const prevFacing = this.facingMode || 'user';
     const next = prevFacing === 'environment' ? 'user' : 'environment';
@@ -355,10 +355,9 @@
     let track = null;
     let reverted = false;
     try {
-      // вторая камера на телефоне обычно не открывается, пока занята первая
+      // вторая камера на телефоне обычно не открывается, пока занята первая;
+      // трек из stream не убираем до конца — connection ws2 может прийти в это время
       previous.onended = null;
-      this.stream.removeTrack(previous);
-      this.videoTrack = null;
       previous.stop();
       try {
         track = await openOtherCamera(next, prevId);
@@ -377,6 +376,7 @@
       if (this.ended || this.videoMode !== 'camera') return;
       if (this.videoSender) await this.videoSender.replaceTrack(track);
       if (this.ended || this.videoMode !== 'camera') return;
+      this.stream.removeTrack(previous);
       this.stream.addTrack(track);
       this.videoTrack = track;
       this.facingMode = facingOf(track) || (reverted ? prevFacing : next);
@@ -386,7 +386,7 @@
       refreshCameraCount();
     } catch (error) {
       if (this.ended) return;
-      if (!this.videoTrack) this.stopVideo();
+      if (this.videoMode === 'camera') this.stopVideo();
       ui.note('Камера недоступна');
     } finally {
       if (track && this.videoTrack !== track) track.stop();
@@ -1320,8 +1320,6 @@
           el.btns.appendChild(
             btn(camera ? 'on' : '', '📹', camera ? 'Выкл. камеру' : 'Камера', () => s.switchVideo('camera'))
           );
-          if (camera && (s.facingMode || cameraCount > 1))
-            el.btns.appendChild(btn('', '🔄', 'Сменить камеру', () => s.flipCamera()));
           if (navigator.mediaDevices?.getDisplayMedia)
             el.btns.appendChild(
               btn(screen ? 'on' : '', '▣', screen ? 'Скрыть экран' : 'Показ экрана', () =>
@@ -1329,6 +1327,9 @@
               )
             );
         }
+        // камеру можно сменить и до ответа/подключения собеседника
+        if (s.videoMode === 'camera' && (s.facingMode || cameraCount > 1))
+          el.btns.appendChild(btn('', '🔄', 'Сменить камеру', () => s.flipCamera()));
         el.btns.appendChild(
           btn(sheetOpen ? 'on' : '', '🔊', 'Звук', function () {
             sheetOpen = !sheetOpen;
