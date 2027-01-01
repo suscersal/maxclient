@@ -158,6 +158,7 @@
     this.stream = o.stream || null;
     this.videoTrack = this.stream?.getVideoTracks()[0] || null;
     this.videoMode = this.videoTrack ? 'camera' : null;
+    this.facingMode = facingOf(this.videoTrack);
     if (this.videoTrack) this.videoTrack.onended = () => this.stopVideo();
     this.seq = 0;
     this.waiters = {};
@@ -178,12 +179,79 @@
     this.t0 = 0;
   }
 
+  function facingOf(track) {
+    try {
+      var f = track.getSettings ? track.getSettings().facingMode : '';
+      return f === 'environment' || f === 'user' ? f : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // exact — для переключения камеры (без молчаливого выбора той же), fallbackAny — для первого включения
+  function openCamera(facing, exact, fallbackAny) {
+    var video = facing ? { facingMode: exact ? { exact: facing } : { ideal: facing } } : true;
+    return navigator.mediaDevices.getUserMedia({ video: video, audio: false }).then(
+      function (s) {
+        return s.getVideoTracks()[0];
+      },
+      function (e) {
+        if (!fallbackAny) throw e;
+        return navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then(function (s) {
+          return s.getVideoTracks()[0];
+        });
+      }
+    );
+  }
+
+  // Вторая камера: exact facingMode, а если WebView/десктоп его не различает — другой videoinput
+  async function openOtherCamera(facing, prevId) {
+    try {
+      return await openCamera(facing, true, false);
+    } catch (e) {
+      var list = [];
+      try {
+        list = await navigator.mediaDevices.enumerateDevices();
+      } catch (x) {
+        /* */
+      }
+      for (var i = 0; i < list.length; i++) {
+        var d = list[i];
+        if (d.kind !== 'videoinput' || !d.deviceId || d.deviceId === prevId) continue;
+        try {
+          var s = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: d.deviceId } },
+            audio: false,
+          });
+          return s.getVideoTracks()[0];
+        } catch (x2) {
+          /* пробуем следующую */
+        }
+      }
+      throw e;
+    }
+  }
+
+  var cameraCount = 0;
+  function refreshCameraCount() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then(function (list) {
+        cameraCount = list.filter(function (d) {
+          return d.kind === 'videoinput';
+        }).length;
+        if (cur && cur.videoMode === 'camera') ui.render();
+      })
+      .catch(noop);
+  }
+
   async function getCallStream(withCamera) {
     const stream = await getMic();
     if (!withCamera) return stream;
     try {
-      const camera = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      stream.addTrack(camera.getVideoTracks()[0]);
+      stream.addTrack(await openCamera('user', false, true));
+      refreshCameraCount();
       return stream;
     } catch (error) {
       stream.getTracks().forEach((track) => track.stop());
@@ -227,11 +295,13 @@
     let track;
     try {
       // getDisplayMedia должен вызываться прямо в обработчике нажатия.
-      const source =
-        mode === 'screen'
-          ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-          : await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      track = source.getVideoTracks()[0];
+      if (mode === 'screen') {
+        const source = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        track = source.getVideoTracks()[0];
+      } else {
+        track = await openCamera(this.facingMode || 'user', false, true);
+        refreshCameraCount();
+      }
       if (this.ended || !track) return;
       const previous = this.videoTrack;
       const renegotiate = !this.videoSender;
@@ -250,6 +320,7 @@
       this.stream.addTrack(track);
       this.videoTrack = track;
       this.videoMode = mode;
+      if (mode === 'camera') this.facingMode = facingOf(track) || this.facingMode || 'user';
       track.onended = () => this.stopVideo();
       ui.note('');
       ui.render();
@@ -262,6 +333,61 @@
         this.videoSender = null;
       }
       ui.note(mode === 'screen' ? 'Показ экрана не начат' : 'Камера недоступна');
+    } finally {
+      if (track && this.videoTrack !== track) track.stop();
+      this.switching = false;
+    }
+  };
+
+  // Фронтальная ↔ тыльная: replaceTrack без пересогласования SDP
+  Session.prototype.flipCamera = async function () {
+    if (this.ended || this.switching || !this.pc || this.videoMode !== 'camera' || !this.videoTrack) return;
+    const previous = this.videoTrack;
+    const prevFacing = this.facingMode || 'user';
+    const next = prevFacing === 'environment' ? 'user' : 'environment';
+    let prevId = '';
+    try {
+      prevId = previous.getSettings().deviceId || '';
+    } catch (e) {
+      /* */
+    }
+    this.switching = true;
+    let track = null;
+    let reverted = false;
+    try {
+      // вторая камера на телефоне обычно не открывается, пока занята первая
+      previous.onended = null;
+      this.stream.removeTrack(previous);
+      this.videoTrack = null;
+      previous.stop();
+      try {
+        track = await openOtherCamera(next, prevId);
+      } catch (e) {
+        // камера могла ещё не освободиться после stop()
+        if (e && (e.name === 'NotReadableError' || e.name === 'AbortError')) {
+          await new Promise((r) => setTimeout(r, 250));
+          track = await openOtherCamera(next, prevId).catch(() => null);
+        }
+        if (!track) {
+          // вторая недоступна — возвращаем прежнюю
+          reverted = true;
+          track = await openCamera(prevFacing, false, true);
+        }
+      }
+      if (this.ended || this.videoMode !== 'camera') return;
+      if (this.videoSender) await this.videoSender.replaceTrack(track);
+      if (this.ended || this.videoMode !== 'camera') return;
+      this.stream.addTrack(track);
+      this.videoTrack = track;
+      this.facingMode = facingOf(track) || (reverted ? prevFacing : next);
+      track.onended = () => this.stopVideo();
+      ui.note(reverted ? 'Другая камера не найдена' : '');
+      ui.render();
+      refreshCameraCount();
+    } catch (error) {
+      if (this.ended) return;
+      if (!this.videoTrack) this.stopVideo();
+      ui.note('Камера недоступна');
     } finally {
       if (track && this.videoTrack !== track) track.stop();
       this.switching = false;
@@ -1187,13 +1313,15 @@
           el.local.srcObject = s.videoTrack ? new MediaStream([s.videoTrack]) : null;
         }
         el.local.hidden = !s.videoTrack;
-        el.local.classList.toggle('mirror', s.videoMode === 'camera');
+        el.local.classList.toggle('mirror', s.videoMode === 'camera' && s.facingMode !== 'environment');
         if (s.pc && s.state === 'active') {
           const camera = s.videoMode === 'camera';
           const screen = s.videoMode === 'screen';
           el.btns.appendChild(
             btn(camera ? 'on' : '', '📹', camera ? 'Выкл. камеру' : 'Камера', () => s.switchVideo('camera'))
           );
+          if (camera && (s.facingMode || cameraCount > 1))
+            el.btns.appendChild(btn('', '🔄', 'Сменить камеру', () => s.flipCamera()));
           if (navigator.mediaDevices?.getDisplayMedia)
             el.btns.appendChild(
               btn(screen ? 'on' : '', '▣', screen ? 'Скрыть экран' : 'Показ экрана', () =>
