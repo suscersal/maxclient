@@ -2419,6 +2419,33 @@ def get_hotfix_version():
     )
 
 
+def _pending_hotpatch():
+    """Версия скачанного, но ещё не применённого hotpatch (см. OtaUpdater.kt) или None."""
+    session = os.getenv("SESSION_FILE")
+    if not session:
+        return None
+    try:
+        with open(os.path.join(os.path.dirname(session), "hotpatch_next", ".ready"), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+@app.route("/api/ota/status", methods=["GET"])
+def ota_status():
+    return jsonify({"pending": _pending_hotpatch()})
+
+
+@app.route("/api/ota/restart", methods=["POST"])
+def ota_restart():
+    # JSON обязателен: чужой сайт не отправит такой запрос без preflight
+    if not request.is_json or not _pending_hotpatch():
+        return jsonify({"error": "нет обновления"}), 400
+    # Python живёт в процессе приложения: выход закрывает его, при запуске применится hotpatch
+    threading.Timer(0.5, os._exit, args=(0,)).start()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/update-check", methods=["GET"])
 def update_check():
     """Есть ли stable-релиз новее установленного APK. На десктопе versionCode нет — сравнивать не с чем."""
