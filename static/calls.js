@@ -720,7 +720,11 @@
   Session.prototype.setState = function (s) {
     if (this.ended || this.state === s) return;
     this.state = s;
+    // t0 уже есть — это переподключение ICE, а не дозвон
+    if (s === 'ringing' && this.role === 'caller' && !this.t0) startRingback();
     if (s === 'active') {
+      stopRingback();
+      if (!this.t0) signal([660, 880]);
       this.t0 = Date.now();
       clearTimeout(this.connT);
     }
@@ -759,6 +763,8 @@
     if (this.ended) return;
     this.ended = true;
     this.state = 'ended';
+    stopRingback();
+    signal([425, 425, 425]);
     if (this.videoTrack) this.stopVideo();
     clearTimeout(this.wakeT);
     clearTimeout(this.connT);
@@ -838,6 +844,58 @@
       if (navigator.vibrate) navigator.vibrate(0);
     } catch (e) {
       /* */
+    }
+  }
+
+  /* ------------------------------------------------- гудки и сигналы звонка */
+
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var backCtx = null,
+    backBeat = null,
+    fxCtx = null;
+
+  function tone(ctx, freq, delay, dur) {
+    var o = ctx.createOscillator(),
+      g = ctx.createGain(),
+      t = ctx.currentTime + delay;
+    o.frequency.value = freq;
+    g.gain.value = 0.08;
+    o.connect(g);
+    g.connect(ctx.destination);
+    o.start(t);
+    o.stop(t + dur);
+  }
+  // гудки исходящего: 425 Гц, 1 с звук / 4 с тишина
+  function startRingback() {
+    if (backCtx) return;
+    try {
+      backCtx = new AudioCtx();
+      if (backCtx.resume) backCtx.resume().catch(noop);
+      tone(backCtx, 425, 0, 1);
+      backBeat = setInterval(function () {
+        tone(backCtx, 425, 0, 1);
+      }, 5000);
+    } catch (e) {
+      /* звук недоступен */
+    }
+  }
+  function stopRingback() {
+    clearInterval(backBeat);
+    backBeat = null;
+    // close() обрывает и уже звучащий гудок
+    if (backCtx) backCtx.close().catch(noop);
+    backCtx = null;
+  }
+  // короткий сигнал: список частот, звучат по очереди
+  function signal(freqs) {
+    try {
+      if (!fxCtx) fxCtx = new AudioCtx();
+      if (fxCtx.resume) fxCtx.resume().catch(noop);
+      freqs.forEach(function (f, i) {
+        tone(fxCtx, f, i * 0.25, 0.15);
+      });
+    } catch (e) {
+      /* звук недоступен */
     }
   }
 
